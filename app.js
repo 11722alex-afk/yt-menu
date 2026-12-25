@@ -1,0 +1,657 @@
+// 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
+'use strict';
+const VERSION = '1.1.0';
+const KEY = 'ytmenu.v1';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const isAndroid = /Android/i.test(navigator.userAgent);
+
+// ---------- 資料 ----------
+let S = load();
+function blank() {
+  return { cats: [], vids: [], cur: 'all', hideWatched: false, sort: 'new', lastCat: null, useApp: true, autoSeen: false, src: 'all' };
+}
+function load() {
+  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && Array.isArray(d.vids)) return Object.assign(blank(), d); } catch (e) {}
+  return blank();
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('儲存失敗：手機空間不足？'); } }
+let undoSnap = null;
+function snap() { undoSnap = JSON.stringify(S); }
+function undo() { if (!undoSnap) return; S = Object.assign(blank(), JSON.parse(undoSnap)); undoSnap = null; save(); render(); toast('已復原'); }
+try { navigator.storage?.persist?.(); } catch (e) {}
+
+const catName = id => S.cats.find(c => c.id === id)?.name || '未分類';
+function catByName(name) {
+  name = name.trim() || '未命名';
+  let c = S.cats.find(x => x.name === name);
+  if (!c) { c = { id: uid(), name }; S.cats.push(c); }
+  return c;
+}
+
+// ---------- 解析連結 ----------
+const RX = /(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/|\/embed\/|\/v\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/g;
+function parseIds(text, bareIds) {
+  const out = new Map();
+  for (const m of String(text).matchAll(RX)) {
+    const short = /\/shorts\/$/.test(m[0].slice(0, -11));
+    if (!out.has(m[1])) out.set(m[1], short ? 's' : 'v');
+  }
+  if (bareIds) for (const line of String(text).split(/\r?\n/)) {
+    const f = line.split(',')[0].trim().replace(/^"|"$/g, '');
+    if (/^[A-Za-z0-9_-]{11}$/.test(f) && /[0-9_-]|[a-z].*[A-Z]|[A-Z].*[a-z]/.test(f) && !out.has(f)) out.set(f, 'v');
+  }
+  return out;
+}
+
+// 加入影片；已存在的就移到新分類
+function addVideos(map, cat, keep) {
+  let added = 0, moved = 0;
+  const now = Date.now();
+  let i = 0;
+  for (const [id, kind] of map) {
+    const v = S.vids.find(x => x.id === id);
+    if (v) { if (!keep && v.cat !== cat) { v.cat = cat; moved++; } if (kind === 's') v.kind = 's'; }
+    else { S.vids.push({ id, kind, title: '', author: '', cat, added: now - (i++), seen: false }); added++; }
+  }
+  save(); fetchTitles();
+  return { added, moved };
+}
+
+// ---------- 抓標題（oEmbed） ----------
+let busy = 0; const pending = new Set();
+async function fetchOne(v) {
+  const url = 'https://www.youtube.com/watch?v=' + v.id;
+  try {
+    const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(url));
+    if (r.ok) { const j = await r.json(); return { title: j.title, author: j.author_name }; }
+    if (r.status === 401 || r.status === 403 || r.status === 404) return { gone: true };
+  } catch (e) {}
+  try {
+    const r = await fetch('https://noembed.com/embed?url=' + encodeURIComponent(url));
+    const j = await r.json();
+    if (j.title) return { title: j.title, author: j.author_name };
+  } catch (e) {}
+  return null;
+}
+let renderT;
+function soon() { clearTimeout(renderT); renderT = setTimeout(render, 250); }
+function fetchTitles(force) {
+  for (const v of S.vids) if (v.kind !== 'f' && (force || (!v.title && !v.gone && !v.tries)) && !pending.has(v.id)) pending.add(v.id);
+  pump();
+}
+function pump() {
+  while (busy < 4 && pending.size) {
+    const id = pending.values().next().value; pending.delete(id);
+    const v = S.vids.find(x => x.id === id); if (!v) continue;
+    busy++;
+    fetchOne(v).then(r => {
+      if (r?.gone) { v.gone = true; }
+      else if (r) { v.title = r.title || ''; v.author = r.author || ''; v.gone = false; delete v.tries; }
+      else v.tries = (v.tries || 0) + 1; // 離線：下次開 App 再試
+      save(); soon();
+    }).finally(() => { busy--; pump(); });
+  }
+}
+addEventListener('online', () => { S.vids.forEach(v => delete v.tries); fetchTitles(); });
+
+// ---------- 畫面 ----------
+function shown(v) {
+  if (v.hidden || (S.hideWatched && v.seen)) return false;
+  if (S.src === 'yt' && v.kind === 'f') return false;
+  if (S.src === 'local' && v.kind !== 'f') return false;
+  return true;
+}
+function counts() {
+  const c = { all: 0, none: 0 };
+  for (const v of S.vids) { if (!shown(v)) continue; c.all++; const k = v.cat && S.cats.some(x => x.id === v.cat) ? v.cat : 'none'; c[k] = (c[k] || 0) + 1; }
+  return c;
+}
+function renderCats() {
+  const c = counts();
+  const hasNone = S.vids.some(v => !v.hidden && (!v.cat || !S.cats.some(x => x.id === v.cat)));
+  if (S.cur !== 'all' && S.cur !== 'none' && !S.cats.some(x => x.id === S.cur)) S.cur = 'all';
+  if (S.cur === 'none' && !hasNone) S.cur = 'all';
+  const chips = [['all', '全部'], ...S.cats.map(x => [x.id, x.name]), ...(hasNone ? [['none', '未分類']] : [])];
+  $('#cats').innerHTML = chips.map(([id, n]) =>
+    `<button class="chip${S.cur === id ? ' on' : ''}" data-cat="${esc(id)}">${esc(n)}<b>${c[id] || 0}</b></button>`).join('')
+    + '<button class="chip add" id="addCat">＋ 分類</button>';
+  $('#cats .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function visible() {
+  const q = $('#q').value.trim().toLowerCase();
+  let list = S.vids.filter(v => {
+    if (!shown(v)) return false;
+    const k = v.cat && S.cats.some(x => x.id === v.cat) ? v.cat : 'none';
+    if (S.cur !== 'all' && S.cur !== k) return false;
+    if (q && !((v.title || '') + ' ' + (v.author || '') + ' ' + (v.path || v.id)).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  if (S.sort === 'new') list.sort((a, b) => b.added - a.added);
+  else if (S.sort === 'old') list.sort((a, b) => a.added - b.added);
+  else list.sort((a, b) => (a.title || '~').localeCompare(b.title || '~', 'zh-Hant'));
+  return list;
+}
+function watchUrl(v) { return v.kind === 's' ? `https://www.youtube.com/shorts/${v.id}` : `https://www.youtube.com/watch?v=${v.id}`; }
+function openUrl(v) {
+  const web = watchUrl(v);
+  if (!(isAndroid && S.useApp)) return web;
+  return `intent://${web.slice(8)}#Intent;scheme=https;package=com.google.android.youtube;S.browser_fallback_url=${encodeURIComponent(web)};end`;
+}
+const thumb = id => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+function localHtml(v) {
+  const folder = [dirName(v.dir), ...v.path.split('/').slice(0, -1)].join('/');
+  const sub = [v.dur ? fmtDur(v.dur) : '', fmtSize(v.size), folder, S.cur === 'all' && catName(v.cat) !== folder ? catName(v.cat) : ''].filter(Boolean).map(esc).join(' · ');
+  return `<div class="item${v.seen ? ' seen' : ''}" data-id="${esc(v.id)}">
+  <a href="#" data-play="${esc(v.id)}">
+    <div class="th"><img loading="lazy" alt="" src="${esc(localThumb(v))}"><span class="tag">本機</span></div>
+    <div class="meta"><div class="t">${esc(v.title)}</div><div class="s">${v.seen ? '<span class="seenbadge">看過</span> · ' : ''}${sub}</div></div>
+  </a>
+  <button class="more" data-more="${esc(v.id)}" aria-label="更多"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/></svg></button>
+</div>`;
+}
+function itemHtml(v) {
+  if (v.kind === 'f') return localHtml(v);
+  const title = v.title || (v.gone ? '（影片已刪除或設為私人）' : '讀取標題中…');
+  const sub = [v.author, S.cur === 'all' ? catName(v.cat) : ''].filter(Boolean).map(esc).join(' · ');
+  return `<div class="item${v.seen ? ' seen' : ''}" data-id="${esc(v.id)}">
+  <a href="${esc(openUrl(v))}" data-open="${esc(v.id)}" rel="noopener">
+    <div class="th"><img loading="lazy" alt="" src="${esc(thumb(v.id))}">${v.kind === 's' ? '<span class="tag">Shorts</span>' : ''}</div>
+    <div class="meta"><div class="t">${esc(title)}</div><div class="s">${v.seen ? '<span class="seenbadge">看過</span> · ' : ''}${sub}</div></div>
+  </a>
+  <button class="more" data-more="${esc(v.id)}" aria-label="更多"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/></svg></button>
+</div>`;
+}
+function render() {
+  renderCats();
+  const list = visible();
+  $('#list').innerHTML = list.map(itemHtml).join('');
+  $('#count').textContent = `${list.length} 部影片`;
+  $('#hideWatched').checked = S.hideWatched;
+  $('#sort').value = S.sort;
+  $('#src').value = S.src;
+  renderAuthBar();
+  const e = $('#empty');
+  if (!S.vids.length) {
+    e.innerHTML = `<strong>還沒有影片</strong>在 YouTube App 按「分享」，選「影片選單」就能加進來。<br>也可以按右下角＋貼上連結，或到選單「匯入 Google Takeout」把現有播放清單整批搬過來。`;
+    e.hidden = false;
+  } else if (!list.length) { e.innerHTML = '<strong>這裡沒有影片</strong>'; e.hidden = false; }
+  else e.hidden = true;
+}
+
+// ---------- 底部面板 ----------
+function openSheet(html) {
+  $('#sheet').innerHTML = '<div class="grab"></div>' + html;
+  $('#sheet').hidden = false; $('#scrim').hidden = false;
+  $('#sheet').scrollTop = 0;
+}
+let onClose = null;
+function closeSheet() { if (onClose) { const f = onClose; onClose = null; f(); } $('#sheet').classList.remove('wide'); $('#sheet').hidden = true; $('#scrim').hidden = true; $('#sheet').innerHTML = ''; }
+$('#scrim').onclick = closeSheet;
+addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+
+let toastT;
+function toast(msg, undoable) {
+  const t = $('#toast');
+  t.innerHTML = esc(msg) + (undoable ? '<button id="undoBtn">復原</button>' : '');
+  t.hidden = false;
+  if (undoable) $('#undoBtn').onclick = () => { t.hidden = true; undo(); };
+  clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, undoable ? 6000 : 2500);
+}
+
+const catPick = (sel, extraNone) => `<div class="pick">${S.cats.map(c =>
+  `<button class="chip${sel === c.id ? ' on' : ''}" data-pick="${esc(c.id)}">${esc(c.name)}</button>`).join('')}
+  ${extraNone ? `<button class="chip${!sel ? ' on' : ''}" data-pick="">未分類</button>` : ''}
+  <button class="chip add" data-newcat="1">＋ 新分類</button></div>`;
+
+// 加入影片面板（也用於「分享到這裡」）
+function addSheet(prefill) {
+  const ids = parseIds(prefill || '');
+  const shared = ids.size > 0;
+  let sel = S.cur !== 'all' && S.cur !== 'none' ? S.cur : (S.lastCat && S.cats.some(c => c.id === S.lastCat) ? S.lastCat : null);
+  const first = [...ids.keys()][0];
+  openSheet(`<h2>${shared ? '加入這部影片' : '加入影片'}</h2>
+    ${shared && ids.size === 1 ? `<div class="vhead"><div class="th"><img alt="" src="${esc(thumb(first))}"></div><div class="t" id="shTitle">${esc(S.vids.find(v => v.id === first)?.title || '')}</div></div>` : ''}
+    <textarea id="links" placeholder="貼上 YouTube 連結，一次可以貼很多個" ${shared ? 'hidden' : ''}>${esc(prefill || '')}</textarea>
+    <h3>${shared ? '點分類就加入' : '放到哪個分類'}</h3>
+    <div id="pickWrap">${catPick(sel, true)}</div>
+    ${shared ? '' : '<div class="row"><button class="btn wide" data-close>取消</button><button class="btn pri wide" id="doAdd">加入</button></div>'}`);
+  if (shared && ids.size === 1) {
+    const v = S.vids.find(x => x.id === first);
+    if (!v?.title) fetchOne({ id: first }).then(r => { const el = $('#shTitle'); if (el && r?.title) el.textContent = r.title; });
+  }
+  const commit = cat => {
+    const map = parseIds($('#links').value);
+    if (!map.size) { toast('找不到 YouTube 連結'); return; }
+    snap();
+    const r = addVideos(map, cat);
+    S.lastCat = cat; save(); closeSheet(); render();
+    const n = catName(cat);
+    toast(r.added ? `已加入「${n}」${r.added > 1 ? ` ${r.added} 部` : ''}` : r.moved ? `已移到「${n}」` : `已經在「${n}」了`, r.added || r.moved);
+  };
+  $('#sheet').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.close) return closeSheet();
+    if (b.dataset.newcat) return newCatInline(c => { sel = c.id; if (shared) commit(sel); else $('#pickWrap').innerHTML = catPick(sel, true); });
+    if ('pick' in b.dataset) { sel = b.dataset.pick || null; if (shared) return commit(sel); $('#pickWrap').innerHTML = catPick(sel, true); return; }
+    if (b.id === 'doAdd') commit(sel);
+  };
+}
+// 在面板內新增分類
+function newCatInline(done) {
+  const w = $('#pickWrap');
+  w.innerHTML = `<div class="mc"><input type="text" id="ncName" placeholder="新分類名稱" maxlength="30" enterkeyhint="done"><button class="btn pri" id="ncOk">建立</button></div>`;
+  const inp = $('#ncName'); inp.focus();
+  const ok = () => { const n = inp.value.trim(); if (!n) return; const c = catByName(n); save(); render(); done(c); };
+  $('#ncOk').onclick = e => { e.stopPropagation(); ok(); };
+  inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
+}
+
+// 單部影片選單
+function videoSheet(id) {
+  const v = S.vids.find(x => x.id === id); if (!v) return;
+  if (v.kind === 'f') return localSheet(v);
+  openSheet(`<div class="vhead"><div class="th"><img alt="" src="${esc(thumb(v.id))}"></div><div><div class="t">${esc(v.title || v.id)}</div><div class="s" style="color:var(--sub);font-size:13px">${esc(v.author)}</div></div></div>
+    <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true)}</div>
+    <h3>其他</h3><div class="menu">
+      <button data-act="seen">${v.seen ? '標記為還沒看' : '標記為看過'}</button>
+      <button data-act="copy">複製連結</button>
+      <button data-act="browser">用瀏覽器開啟</button>
+      <button data-act="del" class="dang">刪除這部影片</button>
+    </div>`);
+  $('#sheet').onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.newcat) return newCatInline(c => { snap(); v.cat = c.id; save(); closeSheet(); render(); toast(`已移到「${c.name}」`, true); });
+    if ('pick' in b.dataset) { snap(); v.cat = b.dataset.pick || null; save(); closeSheet(); render(); toast(`已移到「${catName(v.cat)}」`, true); return; }
+    const a = b.dataset.act;
+    if (a === 'seen') { v.seen = !v.seen; save(); closeSheet(); render(); }
+    if (a === 'copy') { try { await navigator.clipboard.writeText(watchUrl(v)); toast('已複製'); } catch (err) { toast(watchUrl(v)); } closeSheet(); }
+    if (a === 'browser') { closeSheet(); location.href = watchUrl(v); }
+    if (a === 'del') { snap(); S.vids = S.vids.filter(x => x !== v); save(); closeSheet(); render(); toast('已刪除', true); }
+  };
+}
+
+// 管理分類
+function catsSheet(focusId) {
+  openSheet(`<h2>管理分類</h2><p>改名直接打字；箭頭調整順序。刪除分類時，裡面的影片會移到「未分類」。</p>
+    <div id="mcList">${S.cats.map((c, i) => `<div class="mc" data-id="${esc(c.id)}">
+      <input type="text" value="${esc(c.name)}" maxlength="30" aria-label="分類名稱">
+      <button class="icon" data-mv="-1" aria-label="上移" ${i ? '' : 'disabled'}><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+      <button class="icon" data-mv="1" aria-label="下移" ${i < S.cats.length - 1 ? '' : 'disabled'}><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button class="icon" data-delcat="1" aria-label="刪除"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button>
+    </div>`).join('') || '<p>還沒有分類。</p>'}</div>
+    <div class="row"><button class="btn wide" id="mcNew">＋ 新分類</button><button class="btn pri wide" data-close>完成</button></div>`);
+  if (focusId) $(`.mc[data-id="${focusId}"] input`)?.focus();
+  $('#mcList').oninput = e => { const r = e.target.closest('.mc'); const c = S.cats.find(x => x.id === r.dataset.id); if (c) { c.name = e.target.value.trim() || c.name; save(); renderCats(); } };
+  $('#sheet').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.close) { closeSheet(); render(); return; }
+    if (b.id === 'mcNew') { let n = '新分類', k = 2; while (S.cats.some(c => c.name === n)) n = '新分類 ' + k++; const c = catByName(n); save(); render(); catsSheet(c.id); $(`.mc[data-id="${c.id}"] input`)?.select(); return; }
+    const r = b.closest('.mc'); if (!r) return;
+    const i = S.cats.findIndex(x => x.id === r.dataset.id);
+    if (b.dataset.mv) { const j = i + +b.dataset.mv; [S.cats[i], S.cats[j]] = [S.cats[j], S.cats[i]]; save(); render(); catsSheet(); return; }
+    if (b.dataset.delcat) {
+      snap(); const c = S.cats[i]; S.cats.splice(i, 1);
+      S.vids.forEach(v => { if (v.cat === c.id) v.cat = null; });
+      save(); render(); catsSheet(); toast(`已刪除「${c.name}」`, true);
+    }
+  };
+}
+
+// 設定選單
+function menuSheet() {
+  const gone = S.vids.filter(v => v.gone).length;
+  openSheet(`<h2>選單</h2><div class="menu">
+    <button data-act="cats">管理分類</button>
+    <label><input type="file" id="fTakeout" accept=".csv,.json,text/csv,application/json" multiple hidden>匯入 Google Takeout 播放清單（CSV）</label>
+    <button data-act="export">下載備份檔</button>
+    <label><input type="file" id="fBackup" accept=".json,application/json" hidden>從備份檔還原</label>
+    <button data-act="titles">重新抓所有標題</button>
+    ${gone ? `<button data-act="purge" class="dang">清掉 ${gone} 部已刪除／私人影片</button>` : ''}
+    <label><input type="checkbox" id="optApp" ${S.useApp ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 用 YouTube App 開啟（Android）</label>
+    <label><input type="checkbox" id="optSeen" ${S.autoSeen ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 點開影片後自動標記看過</label>
+    ${FS ? '<button data-act="addDir">加入本機影片資料夾</button>' : '<button disabled style="opacity:.5">加入本機影片資料夾（這個瀏覽器不支援，請用 Chrome 或 Edge）</button>'}
+    ${FS && dirs.length ? '<button data-act="dirs">管理本機資料夾</button>' : ''}
+    <button data-act="help">怎麼從 YouTube 搬現有收藏？</button>
+  </div><p style="margin-top:12px">資料只存在這支手機的瀏覽器裡，換手機或清除資料前記得先下載備份。v${VERSION}</p>`);
+  $('#optApp').onchange = e => { S.useApp = e.target.checked; save(); render(); };
+  $('#optSeen').onchange = e => { S.autoSeen = e.target.checked; save(); };
+  $('#fTakeout').onchange = e => importFiles([...e.target.files]);
+  $('#fBackup').onchange = e => importFiles([...e.target.files], true);
+  $('#sheet').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const a = b.dataset.act;
+    if (a === 'cats') catsSheet();
+    if (a === 'export') exportBackup();
+    if (a === 'titles') { S.vids.forEach(v => { delete v.tries; v.gone = false; }); fetchTitles(true); closeSheet(); toast('重新抓取中…'); }
+    if (a === 'purge') { snap(); S.vids = S.vids.filter(v => !v.gone); save(); closeSheet(); render(); toast('已清除', true); }
+    if (a === 'help') helpSheet();
+    if (a === 'addDir') addDir();
+    if (a === 'dirs') dirsSheet();
+  };
+}
+function helpSheet() {
+  openSheet(`<h2>搬現有收藏</h2>
+  <p><b>少量影片</b>：在 YouTube 打開影片 → 分享 → 選「影片選單」→ 點分類。第一次要先把這個網頁「安裝」或「加到主畫面」，分享清單才會出現它。</p>
+  <p><b>整批搬</b>（播放清單、稍後觀看）：</p>
+  <p>1. 用瀏覽器開 takeout.google.com，先按「取消全選」，只勾「YouTube 和 YouTube Music」。<br>
+  2. 點「已包含所有 YouTube 資料」，只留「播放清單」。<br>
+  3. 建立匯出，等 Google 寄信，下載 zip 並解壓縮。<br>
+  4. 打開 YouTube 資料夾裡的「播放清單」資料夾，回到這裡選「匯入 Google Takeout 播放清單」，把裡面的 CSV 檔全選。</p>
+  <p>每個播放清單會變成一個同名分類，標題和縮圖會自動補上。</p>
+  <a class="btn pri" style="display:inline-flex;align-items:center;text-decoration:none" href="https://takeout.google.com/" rel="noopener">打開 Google Takeout</a>`);
+  $('#sheet').onclick = null;
+}
+
+async function importFiles(files, backupOnly) {
+  if (!files.length) return;
+  snap();
+  let added = 0, moved = 0, cats = 0;
+  for (const f of files) {
+    const text = await f.text();
+    let j = null;
+    if (/\.json$/i.test(f.name) || /^\s*\{/.test(text)) { try { j = JSON.parse(text); } catch (e) {} }
+    if (j && Array.isArray(j.vids)) { // 本 App 的備份檔
+      for (const c of j.cats || []) if (!S.cats.some(x => x.id === c.id)) { S.cats.push({ id: c.id, name: c.name }); cats++; }
+      for (const v of j.vids) {
+        const o = S.vids.find(x => x.id === v.id);
+        if (o) Object.assign(o, v); else { S.vids.push(v); added++; }
+      }
+      continue;
+    }
+    if (backupOnly) { toast(`「${f.name}」不是備份檔`); continue; }
+    const ids = parseIds(text, true);
+    if (!ids.size) continue;
+    const name = f.name.replace(/\.(csv|json|txt)$/i, '').replace(/[-_ ]*(videos|影片)$/i, '').trim();
+    const had = S.cats.length;
+    const c = catByName(name);
+    if (S.cats.length > had) cats++;
+    const r = addVideos(ids, c.id, true); added += r.added; moved += r.moved;
+  }
+  save(); closeSheet(); render(); fetchTitles();
+  toast(`匯入完成：新增 ${added} 部、${cats} 個分類${moved ? `、移動 ${moved} 部` : ''}`, true);
+}
+function exportBackup() {
+  const data = JSON.stringify({ app: 'yt-menu', version: VERSION, at: new Date().toISOString(), cats: S.cats, vids: S.vids.filter(v => v.kind !== 'f') }, null, 1); // 本機影片綁定這台裝置，不放進備份
+  const a = document.createElement('a');
+  const d = new Date();
+  a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+  a.download = `影片選單備份-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast('備份檔已下載');
+}
+
+// ---------- 本機影片（File System Access API：電腦 Chrome/Edge、Android Chrome 132+） ----------
+const FS = 'showDirectoryPicker' in window;
+const VIDEO_RX = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|3gp|ts|mts|m2ts|mpg|mpeg)$/i;
+let dirs = [];            // [{id, name, handle, cat, ok}]
+const thumbMem = new Map();
+const PH = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><rect width="160" height="90" fill="#3a3836"/><path d="M68 30v30l26-15z" fill="#bbb"/></svg>');
+const fmtSize = n => !n ? '' : n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(n > 1e8 ? 0 : 1) + ' MB';
+const fmtDur = d => { d = Math.round(d); const h = d / 3600 | 0, m = (d % 3600) / 60 | 0, s = d % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+const dirName = id => dirs.find(d => d.id === id)?.name || '';
+const tkey = v => v.id + '|' + v.mtime;
+function localThumb(v) { return thumbMem.get(tkey(v)) || PH; }
+
+function idb() {
+  return idb.p ||= new Promise((res, rej) => {
+    const r = indexedDB.open('ytmenu', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('dirs', { keyPath: 'id' }); r.result.createObjectStore('thumbs'); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function idbDo(store, mode, fn) {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const t = db.transaction(store, mode); const r = fn(t.objectStore(store));
+    t.oncomplete = () => res(r?.result); t.onerror = () => rej(t.error);
+  });
+}
+const saveDir = d => idbDo('dirs', 'readwrite', s => s.put({ id: d.id, name: d.name, handle: d.handle, cat: d.cat }));
+
+async function initLocal() {
+  if (!FS) return;
+  try {
+    dirs = (await idbDo('dirs', 'readonly', s => s.getAll())) || [];
+    const keys = (await idbDo('thumbs', 'readonly', s => s.getAllKeys())) || [];
+    const vals = (await idbDo('thumbs', 'readonly', s => s.getAll())) || [];
+    keys.forEach((k, i) => thumbMem.set(k, vals[i]));
+  } catch (e) { return; }
+  for (const d of dirs) {
+    d.ok = (await d.handle.queryPermission({ mode: 'readwrite' }).catch(() => 'denied')) === 'granted';
+    if (d.ok) scanDir(d);
+  }
+  render();
+}
+async function grant(d) {
+  try { d.ok = (await d.handle.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) { d.ok = false; }
+  return d.ok;
+}
+function renderAuthBar() {
+  let bar = $('#authBar');
+  const need = dirs.filter(d => !d.ok);
+  if (!need.length) { bar?.remove(); return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'authBar'; bar.className = 'auth'; $('.bar').after(bar); }
+  bar.innerHTML = `<span>本機資料夾「${esc(need.map(d => d.name).join('、'))}」要再按一次允許才能播放和更新</span><button class="btn pri" id="authBtn">允許</button>`;
+  $('#authBtn').onclick = async () => { for (const d of need) if (await grant(d)) await scanDir(d); render(); };
+}
+
+async function addDir() {
+  let h;
+  try { h = await window.showDirectoryPicker({ id: 'videos', mode: 'readwrite' }); } catch (e) { return; }
+  for (const d of dirs) if (await d.handle.isSameEntry?.(h)) { closeSheet(); toast(`「${h.name}」已經加過了，重新掃描中`); d.ok = true; return scanDir(d, true); }
+  const d = { id: uid(), name: h.name, handle: h, cat: catByName(h.name).id, ok: true };
+  dirs.push(d); await saveDir(d); save();
+  closeSheet(); toast(`掃描「${h.name}」中…`);
+  await scanDir(d, true);
+}
+
+async function* walk(h, pre, depth) {
+  for await (const [name, e] of h.entries()) {
+    if (name.startsWith('.')) continue;
+    if (e.kind === 'directory') { if (depth < 6) yield* walk(e, pre + name + '/', depth + 1); }
+    else if (VIDEO_RX.test(name)) yield [pre + name, e];
+  }
+}
+async function scanDir(d, report) {
+  const seen = new Set(); let added = 0;
+  const now = Date.now();
+  try {
+    for await (const [path, fh] of walk(d.handle, '', 0)) {
+      const id = 'f:' + d.id + ':' + path; seen.add(id);
+      let f; try { f = await fh.getFile(); } catch (e) { continue; }
+      let v = S.vids.find(x => x.id === id);
+      if (!v) {
+        if (!S.cats.some(c => c.id === d.cat)) { d.cat = catByName(d.name).id; saveDir(d); }
+        v = { id, kind: 'f', dir: d.id, path, title: f.name.replace(/\.[^.]+$/, ''), cat: d.cat, added: now - added, seen: false };
+        S.vids.push(v); added++;
+      }
+      v.size = f.size; v.mtime = f.lastModified;
+    }
+  } catch (e) { d.ok = false; render(); return; }
+  const before = S.vids.length;
+  S.vids = S.vids.filter(v => v.kind !== 'f' || v.dir !== d.id || seen.has(v.id)); // 檔案已不在就移出清單
+  const gone = before - S.vids.length;
+  save(); render();
+  if (report) toast(`「${d.name}」：新增 ${added} 部${gone ? `、移除 ${gone} 部已不存在的` : ''}`);
+  thumbQueue(d);
+}
+
+// 縮圖：用 <video> 取一格畫面，存在 IndexedDB
+let thumbBusy = false;
+async function thumbQueue() {
+  if (thumbBusy) return; thumbBusy = true;
+  try {
+    for (;;) {
+      const v = S.vids.find(x => x.kind === 'f' && !x.noThumb && !thumbMem.has(tkey(x)) && dirs.find(d => d.id === x.dir)?.ok);
+      if (!v) break;
+      const f = await localFile(v).catch(() => null);
+      const r = f ? await grabFrame(f) : null;
+      if (r) {
+        thumbMem.set(tkey(v), r.url); v.dur = r.dur;
+        idbDo('thumbs', 'readwrite', s => s.put(r.url, tkey(v))).catch(() => {});
+      } else v.noThumb = true;
+      save(); soon();
+    }
+  } finally { thumbBusy = false; }
+}
+function grabFrame(file) {
+  return new Promise(res => {
+    const vid = document.createElement('video'); const url = URL.createObjectURL(file);
+    let done = false;
+    const end = r => { if (done) return; done = true; clearTimeout(t); vid.removeAttribute('src'); vid.load(); URL.revokeObjectURL(url); res(r); };
+    const t = setTimeout(() => end(null), 10000);
+    vid.muted = true; vid.preload = 'metadata'; vid.playsInline = true;
+    vid.onloadedmetadata = () => { vid.currentTime = Math.min(2, (vid.duration || 10) / 10); };
+    vid.onseeked = () => {
+      try {
+        const c = document.createElement('canvas'); c.width = 320; c.height = 180;
+        const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, 320, 180);
+        const k = Math.max(320 / vid.videoWidth, 180 / vid.videoHeight); const w = vid.videoWidth * k, h = vid.videoHeight * k;
+        g.drawImage(vid, (320 - w) / 2, (180 - h) / 2, w, h);
+        end({ url: c.toDataURL('image/jpeg', 0.7), dur: vid.duration });
+      } catch (e) { end(null); }
+    };
+    vid.onerror = () => end(null);
+    vid.src = url;
+  });
+}
+
+async function localHandle(v) {
+  const d = dirs.find(x => x.id === v.dir); if (!d) throw new Error('nodir');
+  if (!d.ok && !(await grant(d))) throw new Error('perm');
+  const parts = v.path.split('/'); const name = parts.pop();
+  let h = d.handle;
+  for (const p of parts) h = await h.getDirectoryHandle(p);
+  return { parent: h, name, fh: await h.getFileHandle(name) };
+}
+async function localFile(v) { return (await localHandle(v)).fh.getFile(); }
+
+async function playLocal(id) {
+  const v = S.vids.find(x => x.id === id); if (!v) return;
+  let f;
+  try { f = await localFile(v); } catch (e) { toast(e.message === 'perm' ? '需要允許讀取資料夾' : '找不到這個檔案，可能已被移動或刪除'); return; }
+  const url = URL.createObjectURL(f);
+  $('#sheet').classList.add('wide');
+  openSheet(`<video id="player" controls autoplay playsinline src="${esc(url)}"></video>
+    <h2 style="margin-top:12px">${esc(v.title)}</h2><p>${esc([dirName(v.dir) + '/' + v.path, fmtSize(v.size)].join(' · '))}</p>
+    <div class="row"><button class="btn" id="fsBtn">全螢幕</button><button class="btn" id="pMore">分類／刪除…</button><button class="btn wide" data-close>關閉</button></div>`);
+  onClose = () => { const p = $('#player'); if (p) { p.pause(); p.removeAttribute('src'); p.load(); } URL.revokeObjectURL(url); };
+  $('#player').onerror = () => toast('瀏覽器無法播放這個格式（常見於 MKV、AVI）');
+  if (S.autoSeen && !v.seen) { v.seen = true; save(); render(); }
+  $('#sheet').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.close) closeSheet();
+    if (b.id === 'fsBtn') $('#player').requestFullscreen?.().catch(() => {});
+    if (b.id === 'pMore') { closeSheet(); localSheet(v); }
+  };
+}
+
+function localSheet(v) {
+  openSheet(`<div class="vhead"><div class="th"><img alt="" src="${esc(localThumb(v))}"></div><div><div class="t">${esc(v.title)}</div><div class="s" style="color:var(--sub);font-size:13px;overflow-wrap:anywhere">${esc(dirName(v.dir) + '/' + v.path)} · ${esc(fmtSize(v.size))}</div></div></div>
+    <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true)}</div>
+    <h3>其他</h3><div class="menu">
+      <button data-act="play">播放</button>
+      <button data-act="seen">${v.seen ? '標記為還沒看' : '標記為看過'}</button>
+      <button data-act="hide">只從清單移除（保留檔案）</button>
+      <button data-act="del" class="dang">刪除影片和原始檔案</button>
+    </div>`);
+  $('#sheet').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.newcat) return newCatInline(c => { snap(); v.cat = c.id; save(); closeSheet(); render(); toast(`已移到「${c.name}」`, true); });
+    if ('pick' in b.dataset) { snap(); v.cat = b.dataset.pick || null; save(); closeSheet(); render(); toast(`已移到「${catName(v.cat)}」`, true); return; }
+    const a = b.dataset.act;
+    if (a === 'play') { closeSheet(); playLocal(v.id); }
+    if (a === 'seen') { v.seen = !v.seen; save(); closeSheet(); render(); }
+    if (a === 'hide') { snap(); v.hidden = true; save(); closeSheet(); render(); toast('已從清單移除，檔案還在', true); }
+    if (a === 'del') confirmDelete(v);
+  };
+}
+function confirmDelete(v) {
+  openSheet(`<h2>刪除原始檔案？</h2>
+    <p><b style="color:var(--ink);overflow-wrap:anywhere">${esc(dirName(v.dir) + '/' + v.path)}</b>（${esc(fmtSize(v.size))}）</p>
+    <p>檔案會<b style="color:var(--acc)">永久刪除</b>，不會進資源回收筒，也不能復原。</p>
+    <div class="row"><button class="btn wide" data-close>取消</button><button class="btn pri wide" id="reallyDel">永久刪除</button></div>`);
+  $('#sheet').onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.close) return closeSheet();
+    if (b.id !== 'reallyDel') return;
+    b.disabled = true;
+    try {
+      const { parent, name } = await localHandle(v);
+      await parent.removeEntry(name);
+    } catch (err) {
+      if (err.name !== 'NotFoundError') { b.disabled = false; toast(err.message === 'perm' ? '沒有刪除權限，請允許存取資料夾' : '刪除失敗：' + (err.message || err.name)); return; }
+    }
+    S.vids = S.vids.filter(x => x !== v); thumbMem.delete(tkey(v));
+    idbDo('thumbs', 'readwrite', s => s.delete(tkey(v))).catch(() => {});
+    save(); closeSheet(); render(); toast('已刪除影片和原始檔案');
+  };
+}
+
+function dirsSheet() {
+  openSheet(`<h2>本機資料夾</h2><p>移除資料夾只會把它的影片移出清單，不會刪除任何檔案。</p>
+    <div class="menu">${dirs.map(d => `<div class="mc" data-dir="${esc(d.id)}"><span style="flex:1;padding:0 12px">${esc(d.name)}<br><small style="color:var(--sub)">${S.vids.filter(v => v.dir === d.id).length} 部${d.ok ? '' : ' · 尚未允許'}</small></span>
+      <button class="btn" data-rescan="1">重新掃描</button><button class="btn dang" data-rmdir="1">移除</button></div>`).join('')}</div>
+    <div class="row"><button class="btn wide" id="dAdd">＋ 加入資料夾</button><button class="btn pri wide" data-close>完成</button></div>`);
+  $('#sheet').onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.close) return closeSheet();
+    if (b.id === 'dAdd') return addDir();
+    const d = dirs.find(x => x.id === b.closest('[data-dir]')?.dataset.dir); if (!d) return;
+    if (b.dataset.rescan) { closeSheet(); if (d.ok || await grant(d)) { S.vids.forEach(v => { if (v.dir === d.id) delete v.hidden; }); scanDir(d, true); } }
+    if (b.dataset.rmdir) {
+      dirs = dirs.filter(x => x !== d); await idbDo('dirs', 'readwrite', s => s.delete(d.id));
+      S.vids = S.vids.filter(v => v.dir !== d.id); save(); closeSheet(); render(); toast(`已移除「${d.name}」（檔案沒動）`);
+    }
+  };
+}
+
+// ---------- 事件 ----------
+let pressT, pressed = false;
+$('#cats').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (pressed) { pressed = false; return; }
+  if (b.id === 'addCat') return catsSheet(), $('#mcNew').click();
+  S.cur = b.dataset.cat; save(); render(); scrollTo({ top: 0 });
+});
+// 長按分類 → 管理
+$('#cats').addEventListener('pointerdown', e => {
+  const b = e.target.closest('[data-cat]'); if (!b || b.dataset.cat === 'all' || b.dataset.cat === 'none') return;
+  pressT = setTimeout(() => { pressed = true; catsSheet(b.dataset.cat); }, 550);
+});
+['pointerup', 'pointercancel', 'pointerleave', 'scroll'].forEach(t => $('#cats').addEventListener(t, () => clearTimeout(pressT), true));
+$('#cats').addEventListener('contextmenu', e => e.preventDefault());
+
+$('#list').addEventListener('click', e => {
+  const m = e.target.closest('[data-more]');
+  if (m) { e.preventDefault(); return videoSheet(m.dataset.more); }
+  const pl = e.target.closest('[data-play]');
+  if (pl) { e.preventDefault(); return playLocal(pl.dataset.play); }
+  const a = e.target.closest('[data-open]');
+  if (a && S.autoSeen) { const v = S.vids.find(x => x.id === a.dataset.open); if (v && !v.seen) { v.seen = true; save(); setTimeout(render, 800); } }
+});
+$('#list').addEventListener('contextmenu', e => { const it = e.target.closest('.item'); if (it) { e.preventDefault(); videoSheet(it.dataset.id); } });
+$('#fab').onclick = () => addSheet('');
+$('#btnMenu').onclick = menuSheet;
+$('#btnSearch').onclick = () => { const s = $('#searchBar'); s.hidden = !s.hidden; if (!s.hidden) $('#q').focus(); else { $('#q').value = ''; render(); } };
+$('#q').oninput = render;
+$('#hideWatched').onchange = e => { S.hideWatched = e.target.checked; save(); render(); };
+$('#sort').onchange = e => { S.sort = e.target.value; save(); render(); };
+$('#src').onchange = e => { S.src = e.target.value; save(); render(); };
+
+// ---------- 啟動 ----------
+render();
+fetchTitles();
+initLocal();
+{
+  const p = new URLSearchParams(location.search);
+  const shared = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean).join('\n');
+  if (shared) {
+    history.replaceState(null, '', location.pathname);
+    if (parseIds(shared).size) addSheet(shared); else toast('分享的內容裡沒有 YouTube 連結');
+  }
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

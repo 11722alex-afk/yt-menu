@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>影片選單</title>
+<meta name="description" content="把 YouTube 收藏影片分類，手機上一點就播">
+<meta name="theme-color" content="#d93a26">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>影片選單</h1>
+  <button id="btnSearch" class="icon" aria-label="搜尋">
+    <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+  </button>
+  <button id="btnMenu" class="icon" aria-label="設定">
+    <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+  </button>
+</header>
+<div id="searchBar" class="search" hidden>
+  <input id="q" type="search" placeholder="搜尋標題或頻道" autocomplete="off">
+</div>
+<nav id="cats" class="cats" aria-label="分類"></nav>
+<div class="bar">
+  <span id="count"></span>
+  <label class="tog"><input id="hideWatched" type="checkbox"> 隱藏看過的</label>
+  <select id="src" aria-label="來源">
+    <option value="all">全部來源</option>
+    <option value="yt">YouTube</option>
+    <option value="local">本機</option>
+  </select>
+  <select id="sort" aria-label="排序">
+    <option value="new">最新加入</option>
+    <option value="old">最早加入</option>
+    <option value="title">標題</option>
+  </select>
+</div>
+<main id="list" class="list"></main>
+<div id="empty" class="empty" hidden></div>
+
+<button id="fab" class="fab" aria-label="加入影片">
+  <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+</button>
+
+<div id="scrim" class="scrim" hidden></div>
+<section id="sheet" class="sheet" hidden role="dialog" aria-modal="true"></section>
+<div id="toast" class="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
