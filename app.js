@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -267,7 +267,7 @@ function addSheet(prefill) {
   };
   $('#sheet').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.close) return closeSheet();
+    if (('close' in b.dataset)) return closeSheet();
     if (b.dataset.newcat) return newCatInline(c => { sel = c.id; if (shared) commit(sel); else $('#pickWrap').innerHTML = catPick(sel, true); });
     if ('pick' in b.dataset) { sel = b.dataset.pick || null; if (shared) return commit(sel); $('#pickWrap').innerHTML = catPick(sel, true); return; }
     if (b.id === 'doAdd') commit(sel);
@@ -278,7 +278,7 @@ function newCatInline(done) {
   const w = $('#pickWrap');
   w.innerHTML = `<div class="mc"><input type="text" id="ncName" placeholder="新分類名稱" maxlength="30" enterkeyhint="done"><button class="btn pri" id="ncOk">建立</button></div>`;
   const inp = $('#ncName'); inp.focus();
-  const ok = () => { const n = inp.value.trim(); if (!n) return; const c = catByName(n); save(); render(); done(c); };
+  const ok = () => { const n = inp.value.trim(); if (!n) return; const isNew = !S.cats.some(x => x.name === n); const c = catByName(n); save(); render(); if (isNew) catDirsCreate(c); done(c); };
   $('#ncOk').onclick = e => { e.stopPropagation(); ok(); };
   inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
 }
@@ -316,6 +316,7 @@ function videoSheet(id) {
 }
 
 // 管理分類
+const newCatIds = new Set(), oldNames = {};
 function catsSheet(focusId) {
   openSheet(`<h2>管理分類</h2><p>改名直接打字；箭頭調整順序。刪除分類時，裡面的影片會移到「未分類」。</p>
     <div id="mcList">${S.cats.map((c, i) => `<div class="mc" data-id="${esc(c.id)}">
@@ -326,11 +327,14 @@ function catsSheet(focusId) {
     </div>`).join('') || '<p>還沒有分類。</p>'}</div>
     <div class="row"><button class="btn wide" id="mcNew">＋ 新分類</button><button class="btn pri wide" data-close>完成</button></div>`);
   if (focusId) $(`.mc[data-id="${focusId}"] input`)?.focus();
+  onClose = () => { for (const id of newCatIds) { const c = S.cats.find(x => x.id === id); if (c) catDirsCreate(c); } newCatIds.clear(); };
+  $('#mcList').addEventListener('focusin', e => { const r = e.target.closest('.mc'); const c = r && S.cats.find(x => x.id === r.dataset.id); if (c) oldNames[c.id] ??= c.name; });
+  $('#mcList').addEventListener('change', e => { const r = e.target.closest('.mc'); const c = r && S.cats.find(x => x.id === r.dataset.id); if (!c || newCatIds.has(c.id)) return; const o = oldNames[c.id]; delete oldNames[c.id]; if (o && o !== c.name) catDirsRename(c, o); });
   $('#mcList').oninput = e => { const r = e.target.closest('.mc'); const c = S.cats.find(x => x.id === r.dataset.id); if (c) { c.name = e.target.value.trim() || c.name; save(); renderCats(); } };
   $('#sheet').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.close) { closeSheet(); render(); return; }
-    if (b.id === 'mcNew') { let n = '新分類', k = 2; while (S.cats.some(c => c.name === n)) n = '新分類 ' + k++; const c = catByName(n); save(); render(); catsSheet(c.id); $(`.mc[data-id="${c.id}"] input`)?.select(); return; }
+    if (('close' in b.dataset)) { closeSheet(); render(); return; }
+    if (b.id === 'mcNew') { let n = '新分類', k = 2; while (S.cats.some(c => c.name === n)) n = '新分類 ' + k++; const c = catByName(n); newCatIds.add(c.id); save(); render(); catsSheet(c.id); $(`.mc[data-id="${c.id}"] input`)?.select(); return; }
     const r = b.closest('.mc'); if (!r) return;
     const i = S.cats.findIndex(x => x.id === r.dataset.id);
     if (b.dataset.mv) { const j = i + +b.dataset.mv; [S.cats[i], S.cats[j]] = [S.cats[j], S.cats[i]]; save(); render(); catsSheet(); return; }
@@ -510,7 +514,9 @@ async function scanDir(d, report) {
       let v = S.vids.find(x => x.id === id);
       if (!v) {
         if (!S.cats.some(c => c.id === d.cat)) { d.cat = catByName(d.name).id; saveDir(d); }
-        v = { id, kind: 'f', dir: d.id, path, title: f.name.replace(/\.[^.]+$/, ''), cat: d.cat, added: now - added, seen: false };
+        const sub = path.includes('/') ? path.split('/')[0] : '';
+        const vc = sub ? (S.cats.find(c => safeName(c.name) === sub) || catByName(sub)).id : d.cat;
+        v = { id, kind: 'f', dir: d.id, path, title: f.name.replace(/\.[^.]+$/, ''), cat: vc, added: now - added, seen: false };
         S.vids.push(v); added++;
       }
       v.size = f.size; v.mtime = f.lastModified;
@@ -588,7 +594,7 @@ async function playLocal(id) {
   if (S.autoSeen && !v.seen) { v.seen = true; save(); render(); }
   $('#sheet').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.close) closeSheet();
+    if (('close' in b.dataset)) closeSheet();
     if (b.id === 'fsBtn') $('#player').requestFullscreen?.().catch(() => {});
     if (b.id === 'pMore') { closeSheet(); localSheet(v); }
   };
@@ -605,8 +611,8 @@ function localSheet(v) {
     </div>`);
   $('#sheet').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.newcat) return newCatInline(c => { snap(); v.cat = c.id; save(); closeSheet(); render(); toast(`已移到「${c.name}」`, true); });
-    if ('pick' in b.dataset) { snap(); v.cat = b.dataset.pick || null; save(); closeSheet(); render(); toast(`已移到「${catName(v.cat)}」`, true); return; }
+    if (b.dataset.newcat) return newCatInline(c => moveLocalTo(v, c.id));
+    if ('pick' in b.dataset) return moveLocalTo(v, b.dataset.pick || null);
     const a = b.dataset.act;
     if (a === 'play') { closeSheet(); playLocal(v.id); }
     if (a === 'seen') { v.seen = !v.seen; save(); closeSheet(); render(); }
@@ -621,7 +627,7 @@ function confirmDelete(v) {
     <div class="row"><button class="btn wide" data-close>取消</button><button class="btn pri wide" id="reallyDel">永久刪除</button></div>`);
   $('#sheet').onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.close) return closeSheet();
+    if (('close' in b.dataset)) return closeSheet();
     if (b.id !== 'reallyDel') return;
     b.disabled = true;
     try {
@@ -643,7 +649,7 @@ function dirsSheet() {
     <div class="row"><button class="btn wide" id="dAdd">＋ 加入資料夾</button><button class="btn pri wide" data-close>完成</button></div>`);
   $('#sheet').onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.close) return closeSheet();
+    if (('close' in b.dataset)) return closeSheet();
     if (b.id === 'dAdd') return addDir();
     const d = dirs.find(x => x.id === b.closest('[data-dir]')?.dataset.dir); if (!d) return;
     if (b.dataset.rescan) { closeSheet(); if (d.ok || await grant(d)) { S.vids.forEach(v => { if (v.dir === d.id) delete v.hidden; }); scanDir(d, true); } }
@@ -799,6 +805,94 @@ function ytHelp() {
   <p>電腦和手機各登入一次就好。</p>
   <div class="row"><button class="btn pri wide" id="ytBack">回上一頁</button></div>`);
   $('#sheet').onclick = e => { if (e.target.closest('#ytBack')) ytSheet(); };
+}
+
+// ---------- 分類 ↔ 本機資料夾連動 ----------
+// 規則：每個本機根資料夾裡，分類 = 同名子資料夾；根資料夾本身的分類（與根資料夾同名）= 根目錄。「未分類」不搬檔。
+const safeName = n => n.replace(/[\\/:*?"<>|]/g, '_').replace(/[. ]+$/, '').trim() || '未命名';
+async function exists(dirH, name, kind) {
+  try { await (kind === 'dir' ? dirH.getDirectoryHandle(name) : dirH.getFileHandle(name)); return true; } catch (e) { return false; }
+}
+function repath(v, newPath) {
+  const ok = tkey(v);
+  v.path = newPath; v.id = 'f:' + v.dir + ':' + newPath;
+  const nk = tkey(v);
+  if (thumbMem.has(ok)) {
+    const u = thumbMem.get(ok); thumbMem.set(nk, u); thumbMem.delete(ok);
+    idbDo('thumbs', 'readwrite', s => { s.put(u, nk); s.delete(ok); }).catch(() => {});
+  }
+}
+// 新分類：在每個已允許的本機資料夾裡建立同名子資料夾
+async function catDirsCreate(c) {
+  for (const d of dirs) {
+    if (!d.ok || d.cat === c.id) continue;
+    try { await d.handle.getDirectoryHandle(safeName(c.name), { create: true }); } catch (e) {}
+  }
+}
+// 分類改名：資料夾一起改名（不支援改名的瀏覽器就建新資料夾，檔案留在舊資料夾）
+async function catDirsRename(c, oldName) {
+  const from = safeName(oldName), to = safeName(c.name);
+  if (from === to) return;
+  let warn = false;
+  for (const d of dirs) {
+    if (!d.ok || d.cat === c.id) continue;
+    if (!(await exists(d.handle, from, 'dir')) || (await exists(d.handle, to, 'dir'))) { try { await d.handle.getDirectoryHandle(to, { create: true }); } catch (e) {} continue; }
+    try {
+      const h = await d.handle.getDirectoryHandle(from);
+      await h.move(d.handle, to);
+      S.vids.forEach(v => { if (v.dir === d.id && v.path.startsWith(from + '/')) repath(v, to + v.path.slice(from.length)); });
+    } catch (e) { // 不支援資料夾改名：建新資料夾，把裡面的影片一部部搬過去，舊資料夾空了就刪掉
+      try {
+        await d.handle.getDirectoryHandle(to, { create: true });
+        const list = S.vids.filter(v => v.dir === d.id && v.path.startsWith(from + '/') && !v.path.slice(from.length + 1).includes('/'));
+        if (list.length) toast(`把「${from}」的影片搬到「${to}」中…`);
+        for (const v of list) await moveFile(v, d, to);
+        const old = await d.handle.getDirectoryHandle(from);
+        let empty = true; for await (const _ of old.keys()) { empty = false; break; }
+        if (empty) await d.handle.removeEntry(from); else warn = true;
+      } catch (e2) { warn = true; }
+    }
+  }
+  save(); render();
+  if (warn) toast(`「${from}」資料夾裡還有其他檔案，影片已搬到「${to}」，舊資料夾保留`);
+  else toast(`分類和資料夾都改名為「${to}」`);
+}
+// 把一部本機影片的檔案搬到根資料夾 d 的 sub 子資料夾（'' = 根目錄）
+async function moveFile(v, d, sub) {
+  const { parent, fh, name } = await localHandle(v);
+  const dest = sub ? await d.handle.getDirectoryHandle(sub, { create: true }) : d.handle;
+  let nn = name, k = 2; const m = name.match(/^(.*?)(\.[^.]*)?$/);
+  while (await exists(dest, nn)) nn = `${m[1]} (${k++})${m[2] || ''}`;
+  let moved = false;
+  try { if (fh.move) { await fh.move(dest, nn); moved = true; } } catch (e) {}
+  if (!moved) { // 瀏覽器不支援直接搬：複製一份，確認大小相同再刪掉原檔
+    const src = await fh.getFile();
+    const nf = await dest.getFileHandle(nn, { create: true });
+    const w = await nf.createWritable(); await src.stream().pipeTo(w);
+    if ((await nf.getFile()).size !== src.size) { await dest.removeEntry(nn).catch(() => {}); throw new Error('複製不完整'); }
+    await parent.removeEntry(name);
+  }
+  repath(v, (sub ? sub + '/' : '') + nn);
+}
+// 本機影片換分類：檔案搬到對應的資料夾
+async function moveLocalTo(v, catId) {
+  const prev = v.cat;
+  v.cat = catId; save(); closeSheet(); render();
+  const c = S.cats.find(x => x.id === catId);
+  if (!c) { toast('已移到「未分類」（檔案位置沒變）'); return; }
+  const d = dirs.find(x => x.id === v.dir);
+  const targetSub = d && d.cat === c.id ? '' : safeName(c.name);
+  const parts = v.path.split('/'); const name = parts.pop(); const curSub = parts.join('/');
+  if (curSub === targetSub) { toast(`已移到「${c.name}」`); return; }
+  toast(`搬移檔案到「${targetSub || d.name}」中…`);
+  try {
+    await moveFile(v, d, targetSub);
+    save(); render();
+    toast(`已移到「${c.name}」，檔案也搬到「${targetSub || d.name}」資料夾`);
+  } catch (e) {
+    v.cat = prev; save(); render();
+    toast('搬移檔案失敗：' + (e.message === 'perm' ? '需要允許存取資料夾' : e.message || e.name));
+  }
 }
 
 // ---------- 事件 ----------
