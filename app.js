@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -10,7 +10,7 @@ const isAndroid = /Android/i.test(navigator.userAgent);
 // ---------- 資料 ----------
 let S = load();
 function blank() {
-  return { cats: [], vids: [], cur: 'all', hideWatched: false, sort: 'new', lastCat: null, useApp: true, autoSeen: false, src: 'all' };
+  return { cats: [], vids: [], cur: 'all', hideWatched: false, sort: 'new', lastCat: null, useApp: true, autoSeen: false, src: 'all', ytAuto: true };
 }
 function load() {
   try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && Array.isArray(d.vids)) return Object.assign(blank(), d); } catch (e) {}
@@ -347,6 +347,7 @@ function menuSheet() {
   const gone = S.vids.filter(v => v.gone).length;
   openSheet(`<h2>選單</h2><div class="menu">
     <button data-act="cats">管理分類</button>
+    <button data-act="ytsync">YouTube 自動同步${S.ytClient ? '（已設定）' : ''}</button>
     <label><input type="file" id="fTakeout" accept=".csv,.json,text/csv,application/json" multiple hidden>匯入 Google Takeout 播放清單（CSV）</label>
     <button data-act="export">下載備份檔</button>
     <label><input type="file" id="fBackup" accept=".json,application/json" hidden>從備份檔還原</label>
@@ -370,6 +371,7 @@ function menuSheet() {
     if (a === 'titles') { S.vids.forEach(v => { delete v.tries; v.gone = false; }); fetchTitles(true); closeSheet(); toast('重新抓取中…'); }
     if (a === 'purge') { snap(); S.vids = S.vids.filter(v => !v.gone); save(); closeSheet(); render(); toast('已清除', true); }
     if (a === 'help') helpSheet();
+    if (a === 'ytsync') ytSheet();
     if (a === 'addDir') addDir();
     if (a === 'dirs') dirsSheet();
   };
@@ -652,6 +654,153 @@ function dirsSheet() {
   };
 }
 
+// ---------- YouTube 播放清單自動同步（YouTube Data API v3，OAuth 重新導向流程，不需後端） ----------
+const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
+const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
+const TOK = 'ytmenu.tok';
+function ytTok() { try { const t = JSON.parse(localStorage.getItem(TOK)); if (t && t.exp > Date.now() + 60000) return t.t; } catch (e) {} return null; }
+function ytAuth(silent) {
+  const st = uid();
+  try { sessionStorage.setItem('ytst', st); if (silent) sessionStorage.setItem('ytSilentAt', Date.now()); } catch (e) {}
+  const p = new URLSearchParams({ client_id: S.ytClient, redirect_uri: REDIRECT, response_type: 'token', scope: YT_SCOPE, state: st, include_granted_scopes: 'true' });
+  if (silent) p.set('prompt', 'none');
+  location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + p;
+}
+// 從 Google 登入回來：網址 # 後面帶 access_token 或 error
+function ytReturn() {
+  if (!/access_token=|error=/.test(location.hash)) return null;
+  const h = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, '', location.pathname + location.search);
+  let st = null; try { st = sessionStorage.getItem('ytst'); } catch (e) {}
+  if (h.get('state') !== st) return 'bad';
+  if (h.get('access_token')) {
+    localStorage.setItem(TOK, JSON.stringify({ t: h.get('access_token'), exp: Date.now() + (+h.get('expires_in') || 3600) * 1000 }));
+    return 'ok';
+  }
+  return h.get('error') || 'err';
+}
+async function ytGet(path, params) {
+  const tok = ytTok(); if (!tok) throw new Error('auth');
+  const r = await fetch('https://www.googleapis.com/youtube/v3/' + path + '?' + new URLSearchParams(params), { headers: { Authorization: 'Bearer ' + tok } });
+  if (r.status === 401) { localStorage.removeItem(TOK); throw new Error('auth'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error?.errors?.[0]?.reason || j.error?.message || 'HTTP ' + r.status);
+  return j;
+}
+async function ytAll(path, params) {
+  const out = []; let pageToken = '';
+  do {
+    const j = await ytGet(path, { ...params, maxResults: 50, ...(pageToken ? { pageToken } : {}) });
+    out.push(...(j.items || [])); pageToken = j.nextPageToken || '';
+  } while (pageToken && out.length < 5000);
+  return out;
+}
+let ytBusy = false;
+async function ytSync(manual) {
+  if (ytBusy) return; ytBusy = true;
+  ytBar('正在同步 YouTube 播放清單…');
+  try {
+    const pls = await ytAll('playlists', { part: 'snippet,contentDetails', mine: 'true' });
+    S.ytPls = pls.map(p => ({ id: p.id, title: p.snippet.title, n: p.contentDetails?.itemCount || 0 }));
+    if (S.ytLiked) S.ytPls.push({ id: 'LL', title: '喜歡的影片', n: 0 });
+    S.ytMap ||= {}; S.ytOff ||= [];
+    let added = 0, newCats = 0;
+    for (const p of S.ytPls) {
+      if (S.ytOff.includes(p.id)) continue;
+      if (!S.ytMap[p.id] || !S.cats.some(c => c.id === S.ytMap[p.id])) {
+        const had = S.cats.length; S.ytMap[p.id] = catByName(p.title).id; if (S.cats.length > had) newCats++;
+      }
+      const cat = S.ytMap[p.id];
+      let items;
+      try { items = await ytAll('playlistItems', { part: 'snippet', playlistId: p.id }); } catch (e) { if (e.message === 'auth') throw e; continue; }
+      for (const it of items) {
+        const sn = it.snippet || {}; const id = sn.resourceId?.videoId;
+        if (!id || /^(Deleted|Private) video$/.test(sn.title)) continue;
+        if (S.vids.some(v => v.id === id)) continue; // 已在選單裡的不動，保留你自己的分類
+        S.vids.push({ id, kind: 'v', title: sn.title || '', author: sn.videoOwnerChannelTitle || '', cat, added: Date.parse(sn.publishedAt) || Date.now(), seen: false, yt: p.id });
+        added++;
+      }
+    }
+    S.ytLast = Date.now(); save(); render(); fetchTitles();
+    ytBar(null);
+    if (manual || added || newCats) toast(`YouTube 同步完成：新增 ${added} 部${newCats ? `、${newCats} 個新分類` : ''}`);
+  } catch (e) {
+    if (e.message === 'auth') ytBar('YouTube 登入已過期', '重新登入並同步');
+    else ytBar('YouTube 同步失敗：' + e.message, '再試一次');
+  } finally { ytBusy = false; }
+}
+function ytBar(msg, btn) {
+  let bar = $('#ytBar');
+  if (!msg) { bar?.remove(); return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'ytBar'; bar.className = 'auth'; $('.bar').after(bar); }
+  bar.innerHTML = `<span>${esc(msg)}</span>${btn ? `<button class="btn pri" id="ytBarBtn">${esc(btn)}</button>` : ''}`;
+  if (btn) $('#ytBarBtn').onclick = () => ytTok() ? ytSync(true) : ytAuth(false);
+}
+function ytAutoStart(sharing) {
+  const r = ytReturn();
+  if (r === 'ok') return ytSync(true);
+  if (r && r !== 'bad') { // 靜默登入失敗（需要再按一次同意）
+    if (S.ytClient) ytBar(r === 'access_denied' ? '你取消了 YouTube 登入' : 'YouTube 需要再登入一次才能同步', '登入並同步');
+    return;
+  }
+  if (!S.ytClient || !S.ytAuto || sharing) return;
+  if (Date.now() - (S.ytLast || 0) < 30 * 60000) return; // 30 分鐘內同步過就不再跑
+  if (ytTok()) return ytSync(false);
+  let last = 0; try { last = +sessionStorage.getItem('ytSilentAt') || 0; } catch (e) {}
+  if (Date.now() - last > 10 * 60000) ytAuth(true);
+  else ytBar('YouTube 需要再登入一次才能同步', '登入並同步');
+}
+
+function ytSheet() {
+  const pls = S.ytPls || [], off = S.ytOff || [];
+  const last = S.ytLast ? new Date(S.ytLast).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '還沒同步過';
+  openSheet(`<h2>YouTube 自動同步</h2>
+    <p>登入你的 Google 帳號後，App 會自動抓你所有 YouTube 播放清單（含之後新建的），每個清單變成一個分類。每次打開 App（間隔超過 30 分鐘）會自動補上新加的影片。</p>
+    <p>「稍後觀看」YouTube 不開放讀取，請改存到自己建的播放清單，或用分享加入。</p>
+    <h3>Google OAuth 用戶端 ID</h3>
+    <input type="text" id="ytCid" value="${esc(S.ytClient || '')}" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+    <div class="menu" style="margin-top:8px">
+      <label><input type="checkbox" id="ytAutoChk" ${S.ytAuto !== false ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 打開 App 時自動同步</label>
+      <label><input type="checkbox" id="ytLikedChk" ${S.ytLiked ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 也同步「喜歡的影片」</label>
+    </div>
+    <div class="row"><button class="btn pri wide" id="ytGo">${ytTok() ? '立即同步' : '登入並同步'}</button><button class="btn wide" id="ytHelp">設定教學</button></div>
+    <p style="margin-top:8px">上次同步：${esc(last)}</p>
+    ${pls.length ? `<h3>要同步的播放清單</h3><div class="menu">${pls.map(p => `<label><input type="checkbox" data-pl="${esc(p.id)}" ${off.includes(p.id) ? '' : 'checked'} style="width:20px;height:20px;accent-color:var(--acc)"> ${esc(p.title)}${p.n ? `<small style="color:var(--sub)">（${p.n}）</small>` : ''}</label>`).join('')}</div>` : ''}
+    ${S.ytClient ? '<div class="menu" style="margin-top:12px"><button class="dang" id="ytOut">登出並停用同步</button></div>' : ''}`);
+  const keep = () => { S.ytClient = $('#ytCid').value.trim(); save(); };
+  $('#ytCid').onchange = keep;
+  $('#ytAutoChk').onchange = e => { S.ytAuto = e.target.checked; save(); };
+  $('#ytLikedChk').onchange = e => { S.ytLiked = e.target.checked; save(); };
+  $('#sheet').onchange = e => {
+    const id = e.target.dataset?.pl; if (!id) return;
+    S.ytOff = (S.ytOff || []).filter(x => x !== id); if (!e.target.checked) S.ytOff.push(id); save();
+  };
+  $('#sheet').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'ytHelp') return ytHelp();
+    if (b.id === 'ytOut') { localStorage.removeItem(TOK); S.ytClient = ''; save(); closeSheet(); toast('已停用 YouTube 同步（已加入的影片會保留）'); return; }
+    if (b.id === 'ytGo') {
+      keep();
+      if (!/\.apps\.googleusercontent\.com$/.test(S.ytClient)) { toast('請先貼上用戶端 ID（結尾是 .apps.googleusercontent.com）'); return; }
+      if (ytTok()) { closeSheet(); ytSync(true); } else ytAuth(false);
+    }
+  };
+}
+function ytHelp() {
+  const origin = location.origin, redir = REDIRECT;
+  openSheet(`<h2>設定 YouTube 同步（只要做一次）</h2>
+  <p>1. 電腦開 <a href="https://console.cloud.google.com/projectcreate" rel="noopener">Google Cloud 建立專案</a>，名稱隨意（例如 yt-menu）。</p>
+  <p>2. 到 <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" rel="noopener">YouTube Data API v3</a>，按「啟用」。</p>
+  <p>3. 到 <a href="https://console.cloud.google.com/auth/overview" rel="noopener">Google Auth Platform</a> 按「開始」：應用程式名稱填「影片選單」、填你的 Gmail；目標對象選「外部」。建立後到「目標對象」→「測試使用者」把你自己的 Gmail 加進去。</p>
+  <p>4. 到 <a href="https://console.cloud.google.com/auth/clients" rel="noopener">用戶端</a> →「建立用戶端」→ 類型選「網頁應用程式」：<br>
+   ・已授權的 JavaScript 來源：<b style="color:var(--ink)">${esc(origin)}</b><br>
+   ・已授權的重新導向 URI：<b style="color:var(--ink)">${esc(redir)}</b></p>
+  <p>5. 建立後複製「用戶端 ID」，貼到上一頁，按「登入並同步」。Google 會提醒「應用程式未經驗證」，按「繼續」即可（這是你自己建的）。</p>
+  <p>電腦和手機各登入一次就好。</p>
+  <div class="row"><button class="btn pri wide" id="ytBack">回上一頁</button></div>`);
+  $('#sheet').onclick = e => { if (e.target.closest('#ytBack')) ytSheet(); };
+}
+
 // ---------- 事件 ----------
 let pressT, pressed = false;
 $('#cats').addEventListener('click', e => {
@@ -696,5 +845,6 @@ initLocal();
     history.replaceState(null, '', location.pathname);
     if (parseIds(shared).size) addSheet(shared); else toast('分享的內容裡沒有 YouTube 或 B 站連結');
   }
+  ytAutoStart(!!shared);
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
