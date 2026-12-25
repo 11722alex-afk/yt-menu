@@ -1,5 +1,5 @@
 // 版號改了，手機就會換新版
-const VERSION = 'yt-menu-v1.4.0';
+const VERSION = 'yt-menu-v1.4.1';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png'];
 const THUMBS = 'yt-menu-thumbs';
 

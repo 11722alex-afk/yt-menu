@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -521,10 +521,16 @@ async function scanDir(d, report) {
       }
       v.size = f.size; v.mtime = f.lastModified;
     }
-  } catch (e) { d.ok = false; render(); return; }
+  } catch (e) {
+    if (e.name === 'NotFoundError') { await removeDir(d, true); return; } // 整個資料夾在硬碟上被刪了
+    d.ok = false; render(); return;
+  }
   const before = S.vids.length;
+  const goneCats = new Set(S.vids.filter(v => v.kind === 'f' && v.dir === d.id && !seen.has(v.id)).map(v => v.cat));
   S.vids = S.vids.filter(v => v.kind !== 'f' || v.dir !== d.id || seen.has(v.id)); // 檔案已不在就移出清單
   const gone = before - S.vids.length;
+  for (const id of [...goneCats]) { const c = S.cats.find(x => x.id === id); if (!c || await exists(d.handle, safeName(c.name), 'dir')) goneCats.delete(id); }
+  pruneCats(goneCats); // 子資料夾被刪掉、分類也空了 → 分類一起移除
   save(); render();
   if (report) toast(`「${d.name}」：新增 ${added} 部${gone ? `、移除 ${gone} 部已不存在的` : ''}`);
   thumbQueue(d);
@@ -653,10 +659,7 @@ function dirsSheet() {
     if (b.id === 'dAdd') return addDir();
     const d = dirs.find(x => x.id === b.closest('[data-dir]')?.dataset.dir); if (!d) return;
     if (b.dataset.rescan) { closeSheet(); if (d.ok || await grant(d)) { S.vids.forEach(v => { if (v.dir === d.id) delete v.hidden; }); scanDir(d, true); } }
-    if (b.dataset.rmdir) {
-      dirs = dirs.filter(x => x !== d); await idbDo('dirs', 'readwrite', s => s.delete(d.id));
-      S.vids = S.vids.filter(v => v.dir !== d.id); save(); closeSheet(); render(); toast(`已移除「${d.name}」（檔案沒動）`);
-    }
+    if (b.dataset.rmdir) { await removeDir(d); closeSheet(); }
   };
 }
 
@@ -807,6 +810,24 @@ function ytHelp() {
   $('#sheet').onclick = e => { if (e.target.closest('#ytBack')) ytSheet(); };
 }
 
+// 移除沒有影片、也不是其他資料夾或 YouTube 清單在用的分類
+function pruneCats(ids) {
+  const used = new Set([...S.vids.map(v => v.cat), ...dirs.map(x => x.cat), ...Object.values(S.ytMap || {})]);
+  const rm = S.cats.filter(c => ids.has(c.id) && !used.has(c.id));
+  S.cats = S.cats.filter(c => !rm.includes(c));
+  if (rm.length) { save(); render(); }
+  return rm.length;
+}
+// 從選單移除一個本機資料夾（不刪檔），連帶清掉它留下的空分類
+async function removeDir(d, vanished) {
+  const cands = new Set([d.cat, ...S.vids.filter(v => v.dir === d.id).map(v => v.cat)].filter(Boolean));
+  dirs = dirs.filter(x => x !== d);
+  await idbDo('dirs', 'readwrite', s => s.delete(d.id)).catch(() => {});
+  S.vids = S.vids.filter(v => v.dir !== d.id);
+  const n = pruneCats(cands);
+  save(); render();
+  toast(vanished ? `找不到資料夾「${d.name}」，已從選單移除${n ? `，也清掉 ${n} 個空分類` : ''}` : `已移除「${d.name}」（檔案沒動）${n ? `，也清掉 ${n} 個空分類` : ''}`);
+}
 // ---------- 分類 ↔ 本機資料夾連動 ----------
 // 規則：每個本機根資料夾裡，分類 = 同名子資料夾；根資料夾本身的分類（與根資料夾同名）= 根目錄。「未分類」不搬檔。
 const safeName = n => n.replace(/[\\/:*?"<>|]/g, '_').replace(/[. ]+$/, '').trim() || '未命名';
