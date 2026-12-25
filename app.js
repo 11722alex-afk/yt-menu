@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -32,8 +32,17 @@ function catByName(name) {
 
 // ---------- 解析連結 ----------
 const RX = /(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/|\/embed\/|\/v\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/g;
+const titleHints = new Map(); // 分享文字裡帶的標題（B 站 App 分享會附【標題】）
 function parseIds(text, bareIds) {
   const out = new Map();
+  text = String(text);
+  // B 站：BV 號、av 號、b23.tv 短網址
+  const hint = (text.match(/【(.+?)】/) || [])[1]?.replace(/[-_]\s*(哔哩哔哩|嗶哩嗶哩|bilibili).*$/i, '').trim();
+  const bili = [];
+  for (const m of text.matchAll(/(BV1[0-9A-Za-z]{9})(?![0-9A-Za-z])/g)) bili.push('bili:' + m[1]);
+  for (const m of text.matchAll(/bilibili\.com\/video\/av(\d+)/gi)) bili.push('bili:av' + m[1]);
+  if (!bili.length) for (const m of text.matchAll(/b23\.tv\/([0-9A-Za-z]{4,})/g)) bili.push('bili:b23/' + m[1]);
+  for (const id of bili) { if (!out.has(id)) out.set(id, 'b'); if (hint && bili.length === 1) titleHints.set(id, hint); }
   for (const m of String(text).matchAll(RX)) {
     const short = /\/shorts\/$/.test(m[0].slice(0, -11));
     if (!out.has(m[1])) out.set(m[1], short ? 's' : 'v');
@@ -53,7 +62,7 @@ function addVideos(map, cat, keep) {
   for (const [id, kind] of map) {
     const v = S.vids.find(x => x.id === id);
     if (v) { if (!keep && v.cat !== cat) { v.cat = cat; moved++; } if (kind === 's') v.kind = 's'; }
-    else { S.vids.push({ id, kind, title: '', author: '', cat, added: now - (i++), seen: false }); added++; }
+    else { S.vids.push({ id, kind, title: titleHints.get(id) || '', author: '', cat, added: now - (i++), seen: false }); added++; }
   }
   save(); fetchTitles();
   return { added, moved };
@@ -61,7 +70,29 @@ function addVideos(map, cat, keep) {
 
 // ---------- 抓標題（oEmbed） ----------
 let busy = 0; const pending = new Set();
+function jsonp(url) {
+  return new Promise(res => {
+    const cb = '__bj' + uid(), sc = document.createElement('script');
+    const done = r => { clearTimeout(t); delete window[cb]; sc.remove(); res(r); };
+    const t = setTimeout(() => done(null), 8000);
+    window[cb] = done; sc.onerror = () => done(null);
+    sc.referrerPolicy = 'no-referrer';
+    sc.src = url + '&jsonp=jsonp&callback=' + cb;
+    document.head.appendChild(sc);
+  });
+}
+async function fetchBili(id) {
+  const k = id.slice(5);
+  if (k.startsWith('b23/')) return null; // 短網址在網頁裡解不開，標題靠分享文字
+  const q = k.startsWith('av') ? 'aid=' + k.slice(2) : 'bvid=' + k;
+  const j = await jsonp('https://api.bilibili.com/x/web-interface/view?' + q);
+  if (!j) return null;
+  if (j.code === 0 && j.data) return { title: j.data.title, author: j.data.owner?.name, pic: (j.data.pic || '').replace(/^http:/, 'https:') + '@320w_180h_1c.jpg' };
+  if (j.code === -404 || j.code === 62002 || j.code === 62004) return { gone: true };
+  return null;
+}
 async function fetchOne(v) {
+  if (v.id.startsWith('bili:')) return fetchBili(v.id);
   const url = 'https://www.youtube.com/watch?v=' + v.id;
   try {
     const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(url));
@@ -77,8 +108,9 @@ async function fetchOne(v) {
 }
 let renderT;
 function soon() { clearTimeout(renderT); renderT = setTimeout(render, 250); }
+const needMeta = v => !v.title || (v.kind === 'b' && !v.pic && !v.id.startsWith('bili:b23/'));
 function fetchTitles(force) {
-  for (const v of S.vids) if (v.kind !== 'f' && (force || (!v.title && !v.gone && !v.tries)) && !pending.has(v.id)) pending.add(v.id);
+  for (const v of S.vids) if (v.kind !== 'f' && (force || (needMeta(v) && !v.gone && !v.tries)) && !pending.has(v.id)) pending.add(v.id);
   pump();
 }
 function pump() {
@@ -88,7 +120,7 @@ function pump() {
     busy++;
     fetchOne(v).then(r => {
       if (r?.gone) { v.gone = true; }
-      else if (r) { v.title = r.title || ''; v.author = r.author || ''; v.gone = false; delete v.tries; }
+      else if (r) { v.title = r.title || v.title || ''; v.author = r.author || ''; if (r.pic) v.pic = r.pic; v.gone = false; delete v.tries; }
       else v.tries = (v.tries || 0) + 1; // 離線：下次開 App 再試
       save(); soon();
     }).finally(() => { busy--; pump(); });
@@ -99,7 +131,8 @@ addEventListener('online', () => { S.vids.forEach(v => delete v.tries); fetchTit
 // ---------- 畫面 ----------
 function shown(v) {
   if (v.hidden || (S.hideWatched && v.seen)) return false;
-  if (S.src === 'yt' && v.kind === 'f') return false;
+  if (S.src === 'yt' && (v.kind === 'f' || v.kind === 'b')) return false;
+  if (S.src === 'bili' && v.kind !== 'b') return false;
   if (S.src === 'local' && v.kind !== 'f') return false;
   return true;
 }
@@ -133,13 +166,15 @@ function visible() {
   else list.sort((a, b) => (a.title || '~').localeCompare(b.title || '~', 'zh-Hant'));
   return list;
 }
-function watchUrl(v) { return v.kind === 's' ? `https://www.youtube.com/shorts/${v.id}` : `https://www.youtube.com/watch?v=${v.id}`; }
+function watchUrl(v) {
+  if (v.kind === 'b') { const k = v.id.slice(5); return k.startsWith('b23/') ? 'https://b23.tv/' + k.slice(4) : 'https://www.bilibili.com/video/' + k; }
+  return v.kind === 's' ? `https://www.youtube.com/shorts/${v.id}` : `https://www.youtube.com/watch?v=${v.id}`; }
 function openUrl(v) {
   const web = watchUrl(v);
   if (!(isAndroid && S.useApp)) return web;
-  return `intent://${web.slice(8)}#Intent;scheme=https;package=com.google.android.youtube;S.browser_fallback_url=${encodeURIComponent(web)};end`;
+  return `intent://${web.slice(8)}#Intent;scheme=https;package=${v.kind === 'b' ? 'tv.danmaku.bili' : 'com.google.android.youtube'};S.browser_fallback_url=${encodeURIComponent(web)};end`;
 }
-const thumb = id => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+const thumb = id => id.startsWith('bili:') ? (S.vids.find(x => x.id === id)?.pic || PH) : `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
 function localHtml(v) {
   const folder = [dirName(v.dir), ...v.path.split('/').slice(0, -1)].join('/');
   const sub = [v.dur ? fmtDur(v.dur) : '', fmtSize(v.size), folder, S.cur === 'all' && catName(v.cat) !== folder ? catName(v.cat) : ''].filter(Boolean).map(esc).join(' · ');
@@ -157,7 +192,7 @@ function itemHtml(v) {
   const sub = [v.author, S.cur === 'all' ? catName(v.cat) : ''].filter(Boolean).map(esc).join(' · ');
   return `<div class="item${v.seen ? ' seen' : ''}" data-id="${esc(v.id)}">
   <a href="${esc(openUrl(v))}" data-open="${esc(v.id)}" rel="noopener">
-    <div class="th"><img loading="lazy" alt="" src="${esc(thumb(v.id))}">${v.kind === 's' ? '<span class="tag">Shorts</span>' : ''}</div>
+    <div class="th"><img loading="lazy" alt="" src="${esc(thumb(v.id))}">${v.kind === 's' ? '<span class="tag">Shorts</span>' : v.kind === 'b' ? '<span class="tag">B站</span>' : ''}</div>
     <div class="meta"><div class="t">${esc(title)}</div><div class="s">${v.seen ? '<span class="seenbadge">看過</span> · ' : ''}${sub}</div></div>
   </a>
   <button class="more" data-more="${esc(v.id)}" aria-label="更多"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/></svg></button>
@@ -212,8 +247,8 @@ function addSheet(prefill) {
   let sel = S.cur !== 'all' && S.cur !== 'none' ? S.cur : (S.lastCat && S.cats.some(c => c.id === S.lastCat) ? S.lastCat : null);
   const first = [...ids.keys()][0];
   openSheet(`<h2>${shared ? '加入這部影片' : '加入影片'}</h2>
-    ${shared && ids.size === 1 ? `<div class="vhead"><div class="th"><img alt="" src="${esc(thumb(first))}"></div><div class="t" id="shTitle">${esc(S.vids.find(v => v.id === first)?.title || '')}</div></div>` : ''}
-    <textarea id="links" placeholder="貼上 YouTube 連結，一次可以貼很多個" ${shared ? 'hidden' : ''}>${esc(prefill || '')}</textarea>
+    ${shared && ids.size === 1 ? `<div class="vhead"><div class="th"><img alt="" src="${esc(thumb(first))}"></div><div class="t" id="shTitle">${esc(S.vids.find(v => v.id === first)?.title || titleHints.get(first) || '')}</div></div>` : ''}
+    <textarea id="links" placeholder="貼上 YouTube 或 B 站連結，一次可以貼很多個" ${shared ? 'hidden' : ''}>${esc(prefill || '')}</textarea>
     <h3>${shared ? '點分類就加入' : '放到哪個分類'}</h3>
     <div id="pickWrap">${catPick(sel, true)}</div>
     ${shared ? '' : '<div class="row"><button class="btn wide" data-close>取消</button><button class="btn pri wide" id="doAdd">加入</button></div>'}`);
@@ -223,7 +258,7 @@ function addSheet(prefill) {
   }
   const commit = cat => {
     const map = parseIds($('#links').value);
-    if (!map.size) { toast('找不到 YouTube 連結'); return; }
+    if (!map.size) { toast('找不到 YouTube 或 B 站連結'); return; }
     snap();
     const r = addVideos(map, cat);
     S.lastCat = cat; save(); closeSheet(); render();
@@ -256,6 +291,7 @@ function videoSheet(id) {
     <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true)}</div>
     <h3>其他</h3><div class="menu">
       <button data-act="seen">${v.seen ? '標記為還沒看' : '標記為看過'}</button>
+      <button data-act="rename">修改標題</button>
       <button data-act="copy">複製連結</button>
       <button data-act="browser">用瀏覽器開啟</button>
       <button data-act="del" class="dang">刪除這部影片</button>
@@ -266,6 +302,13 @@ function videoSheet(id) {
     if ('pick' in b.dataset) { snap(); v.cat = b.dataset.pick || null; save(); closeSheet(); render(); toast(`已移到「${catName(v.cat)}」`, true); return; }
     const a = b.dataset.act;
     if (a === 'seen') { v.seen = !v.seen; save(); closeSheet(); render(); }
+    if (a === 'rename') {
+      b.closest('.menu').innerHTML = `<div class="mc"><input type="text" id="rnInput" maxlength="200" value="${esc(v.title)}"><button class="btn pri" id="rnOk">儲存</button></div>`;
+      const inp = $('#rnInput'); inp.focus(); inp.select();
+      const ok = () => { v.title = inp.value.trim() || v.title; save(); closeSheet(); render(); };
+      $('#rnOk').onclick = ev => { ev.stopPropagation(); ok(); }; inp.onkeydown = ev => { if (ev.key === 'Enter') ok(); };
+      return;
+    }
     if (a === 'copy') { try { await navigator.clipboard.writeText(watchUrl(v)); toast('已複製'); } catch (err) { toast(watchUrl(v)); } closeSheet(); }
     if (a === 'browser') { closeSheet(); location.href = watchUrl(v); }
     if (a === 'del') { snap(); S.vids = S.vids.filter(x => x !== v); save(); closeSheet(); render(); toast('已刪除', true); }
@@ -651,7 +694,7 @@ initLocal();
   const shared = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean).join('\n');
   if (shared) {
     history.replaceState(null, '', location.pathname);
-    if (parseIds(shared).size) addSheet(shared); else toast('分享的內容裡沒有 YouTube 連結');
+    if (parseIds(shared).size) addSheet(shared); else toast('分享的內容裡沒有 YouTube 或 B 站連結');
   }
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
