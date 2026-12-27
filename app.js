@@ -1,8 +1,16 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.6';
+const VERSION = '1.9.7';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
+// 出錯時直接顯示在畫面上，方便截圖回報（不然只會看到一片空白）
+function showErr(msg) {
+  let el = document.getElementById('errBox');
+  if (!el) { el = document.createElement('div'); el.id = 'errBox'; el.style.cssText = 'position:fixed;left:8px;right:8px;top:64px;z-index:99;background:#fff3f0;color:#a40000;border:1px solid #e0a0a0;border-radius:10px;padding:10px 12px;font-size:13px;white-space:pre-wrap;word-break:break-all'; document.body.appendChild(el); }
+  el.textContent = `影片選單 v${typeof VERSION === 'string' ? VERSION : '?'} 發生錯誤，請截圖給我：\n` + String(msg).slice(0, 600);
+}
+window.addEventListener('error', e => showErr((e.message || e.error) + (e.error?.stack ? '\n' + e.error.stack.split('\n').slice(0, 4).join('\n') : '')));
+window.addEventListener('unhandledrejection', e => showErr('Promise：' + (e.reason?.stack || e.reason)));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const isAndroid = /Android/i.test(navigator.userAgent);
