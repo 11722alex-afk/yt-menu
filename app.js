@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -63,6 +63,7 @@ function addVideos(map, cat, keep) {
     const v = S.vids.find(x => x.id === id);
     if (v) { if (!keep && v.cat !== cat) { v.cat = cat; moved++; } if (kind === 's') v.kind = 's'; }
     else { S.vids.push({ id, kind, title: titleHints.get(id) || '', author: '', cat, added: now - (i++), seen: false }); added++; }
+    if (S.ytGone) S.ytGone = S.ytGone.filter(x => x !== id); // 自己再加回來就不再擋
   }
   save(); fetchTitles();
   return { added, moved };
@@ -311,8 +312,14 @@ function videoSheet(id) {
     </div>`);
   $('#sheet').onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.newcat) return newCatInline(c => { snap(); v.cat = c.id; save(); closeSheet(); render(); toast(`已移到「${c.name}」`, true); });
-    if ('pick' in b.dataset) { snap(); v.cat = b.dataset.pick || null; save(); closeSheet(); render(); toast(`已移到「${catName(v.cat)}」`, true); return; }
+    if (b.dataset.newcat) return newCatInline(c => ytMoveTo(v, c.id));
+    if ('pick' in b.dataset) return ytMoveTo(v, b.dataset.pick || null);
+    if (b.dataset.ydel) { // 刪除確認：只從選單移除，或也從 YouTube 播放清單移除
+      snap(); S.vids = S.vids.filter(x => x !== v);
+      if (b.dataset.ydel === 'yt') { (S.ytOps ||= []).push({ vid: v.id, from: v.yt, ypi: v.ypi || '' }); ytOpsLater(); }
+      else if (v.yt) { (S.ytGone ||= []).includes(v.id) || S.ytGone.push(v.id); }
+      save(); closeSheet(); render(); toast(b.dataset.ydel === 'yt' ? '已刪除，也會從 YouTube 播放清單移除' : '已從選單移除', true); return;
+    }
     const a = b.dataset.act;
     if (a === 'seen') { v.seen = !v.seen; save(); closeSheet(); render(); }
     if (a === 'rename') {
@@ -324,7 +331,13 @@ function videoSheet(id) {
     }
     if (a === 'copy') { try { await navigator.clipboard.writeText(watchUrl(v)); toast('已複製'); } catch (err) { toast(watchUrl(v)); } closeSheet(); }
     if (a === 'browser') { closeSheet(); location.href = watchUrl(v); }
-    if (a === 'del') { snap(); S.vids = S.vids.filter(x => x !== v); save(); closeSheet(); render(); toast('已刪除', true); }
+    if (a === 'del') {
+      const pl = ytCanEdit(v) && (S.ytPls || []).find(p => p.id === v.yt);
+      if (!pl && !v.yt) { snap(); S.vids = S.vids.filter(x => x !== v); save(); closeSheet(); render(); toast('已刪除', true); return; }
+      b.closest('.menu').innerHTML = `${pl ? `<button data-ydel="yt" class="dang">刪除，也從 YouTube 播放清單「${esc(pl.title)}」移除</button>` : ''}
+        <button data-ydel="menu"${pl ? '' : ' class="dang"'}>只從選單移除（YouTube 上不動，之後同步也不會再加回來）</button>`;
+      return;
+    }
   };
 }
 
@@ -713,7 +726,7 @@ function foldersSheet() {
 }
 
 // ---------- YouTube 播放清單自動同步（YouTube Data API v3，OAuth 重新導向流程，不需後端） ----------
-const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
+const YT_SCOPE = 'https://www.googleapis.com/auth/youtube'; // 可管理播放清單（刪除、搬移）
 const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
 const TOK = 'ytmenu.tok';
 function ytTok(drive) { try { const t = JSON.parse(localStorage.getItem(TOK)); if (t && t.exp > Date.now() + 60000 && (!drive || (t.scope || '').includes(DRIVE_SCOPE))) return t.t; } catch (e) {} return null; }
@@ -754,11 +767,66 @@ async function ytAll(path, params) {
   } while (pageToken && out.length < 5000);
   return out;
 }
+// ---------- 改 YouTube 播放清單：刪除、搬到另一個清單（先排隊，6 秒內可復原） ----------
+const ytCanEdit = v => !!(S.ytClient && ytOn() && (v.kind === 'v' || v.kind === 's'));
+const plOfCat = cat => cat && Object.keys(S.ytMap || {}).find(k => S.ytMap[k] === cat && k !== 'LL' && (S.ytPls || []).some(p => p.id === k));
+function ytMoveTo(v, catId) {
+  snap(); v.cat = catId;
+  const to = ytCanEdit(v) && plOfCat(catId);
+  const q = !!(to && to !== v.yt);
+  if (q) { (S.ytOps ||= []).push({ vid: v.id, to, from: v.yt && v.yt !== 'LL' ? v.yt : '', ypi: v.ypi || '' }); ytOpsLater(); }
+  save(); closeSheet(); render();
+  toast(`已移到「${catName(catId)}」${q ? '，YouTube 播放清單也會跟著搬' : ''}`, true);
+}
+let ytOpsT = 0;
+function ytOpsLater() { clearTimeout(ytOpsT); ytOpsT = setTimeout(() => ytRun(false), 6500); }
+async function ytReq(method, path, params, body) {
+  const tok = tokAll(); if (!tok) throw new Error('auth');
+  const r = await fetch('https://www.googleapis.com/youtube/v3/' + path + '?' + new URLSearchParams(params), { method, headers: { Authorization: 'Bearer ' + tok, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { localStorage.removeItem(TOK); throw new Error('auth'); }
+  if (r.status === 204) return {};
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error?.errors?.[0]?.reason || j.error?.message || 'HTTP ' + r.status); e.status = r.status; throw e; }
+  return j;
+}
+let ytRunning = false;
+async function ytRun(inSync) {
+  if (ytRunning || !(S.ytOps || []).length) return;
+  if (!tokAll()) { if (!inSync) ytBar('要再登入一次，才能更新 YouTube 播放清單', '登入並更新'); return; }
+  ytRunning = true; let ok = 0, fail = 0;
+  try {
+    while (S.ytOps.length) {
+      const op = S.ytOps[0];
+      try {
+        if (op.to) {
+          const j = await ytReq('POST', 'playlistItems', { part: 'snippet' }, { snippet: { playlistId: op.to, resourceId: { kind: 'youtube#video', videoId: op.vid } } });
+          const v = S.vids.find(x => x.id === op.vid); if (v) { v.yt = op.to; v.ypi = j.id || ''; }
+        }
+        if (op.from) {
+          let ypi = op.ypi;
+          if (!ypi) { const j = await ytGet('playlistItems', { part: 'id', playlistId: op.from, videoId: op.vid, maxResults: 5 }); ypi = j.items?.[0]?.id; }
+          if (ypi) await ytReq('DELETE', 'playlistItems', { id: ypi }).catch(e => { if (e.status !== 404) throw e; });
+        }
+        ok++;
+      } catch (e) {
+        if (e.message === 'auth') throw e;
+        fail++; console.warn('YouTube 更新失敗', op, e);
+      }
+      S.ytOps.shift(); save();
+    }
+    if (fail) toast(`YouTube 播放清單有 ${fail} 項更新失敗`);
+    else if (ok && !inSync) toast('YouTube 播放清單已更新');
+  } catch (e) {
+    ytBar('要再登入一次，才能更新 YouTube 播放清單', '登入並更新');
+  } finally { ytRunning = false; }
+}
+
 let ytBusy = false;
 async function ytSync(manual) {
   if (ytBusy) return; ytBusy = true;
   ytBar('正在同步 YouTube 播放清單…');
   try {
+    await ytRun(true);
     const pls = await ytAll('playlists', { part: 'snippet,contentDetails', mine: 'true' });
     S.ytPls = pls.map(p => ({ id: p.id, title: p.snippet.title, n: p.contentDetails?.itemCount || 0 }));
     if (S.ytLiked) S.ytPls.push({ id: 'LL', title: '喜歡的影片', n: 0 });
@@ -775,8 +843,10 @@ async function ytSync(manual) {
       for (const it of items) {
         const sn = it.snippet || {}; const id = sn.resourceId?.videoId;
         if (!id || /^(Deleted|Private) video$/.test(sn.title)) continue;
-        if (S.vids.some(v => v.id === id)) continue; // 已在選單裡的不動，保留你自己的分類
-        S.vids.push({ id, kind: 'v', title: sn.title || '', author: sn.videoOwnerChannelTitle || '', cat, added: Date.parse(sn.publishedAt) || Date.now(), seen: false, yt: p.id });
+        const ex = S.vids.find(v => v.id === id);
+        if (ex) { if (ex.yt === p.id && !ex.ypi) ex.ypi = it.id; continue; } // 已在選單裡的不動，保留你自己的分類
+        if ((S.ytGone || []).includes(id) || (S.ytOps || []).some(o => o.vid === id)) continue;
+        S.vids.push({ id, kind: 'v', title: sn.title || '', author: sn.videoOwnerChannelTitle || '', cat, added: Date.parse(sn.publishedAt) || Date.now(), seen: false, yt: p.id, ypi: it.id });
         added++;
       }
     }
@@ -793,7 +863,7 @@ function ytBar(msg, btn) {
   if (!msg) { bar?.remove(); return; }
   if (!bar) { bar = document.createElement('div'); bar.id = 'ytBar'; bar.className = 'auth'; $('.bar').after(bar); }
   bar.innerHTML = `<span>${esc(msg)}</span>${btn ? `<button class="btn pri" id="ytBarBtn">${esc(btn)}</button>` : ''}`;
-  if (btn) $('#ytBarBtn').onclick = () => { if (!tokAll()) return ytAuth(false); ytBar(null); cloudSync(false); if (ytOn()) ytSync(true); if (needDrive()) driveScanAll(true); };
+  if (btn) $('#ytBarBtn').onclick = () => { if (!tokAll()) return ytAuth(false); ytBar(null); cloudSync(false); if (ytOn()) ytSync(true); else ytRun(false); if (needDrive()) driveScanAll(true); };
 }
 function ytAutoStart(sharing) {
   const r = ytReturn();
@@ -994,13 +1064,14 @@ function tokAll() {
   const t = tokScopes(); if (!t) return null;
   const sc = t.scope || '';
   if (needDrive() && !sc.includes(DRIVE_SCOPE)) return null;
+  if (ytOn() && !sc.split(' ').includes(YT_SCOPE)) return null;
   if (syncOn() && !sc.includes(APP_SCOPE) && !sc.split(' ').includes(DRIVE_SCOPE)) return null;
   return t.t;
 }
 const appTok = () => { const t = tokScopes(); return t && /drive\.appdata|auth\/drive(\s|$)/.test(t.scope || '') ? t.t : null; };
 // 只同步「資料」，不含畫面狀態與本機資料夾影片
 function pick(st) {
-  return { cats: st.cats || [], vids: (st.vids || []).filter(v => v.kind !== 'f'), gdirs: st.gdirs || [], ytMap: st.ytMap || {}, ytOff: st.ytOff || [], ytLiked: !!st.ytLiked, readImg: st.readImg !== false };
+  return { cats: st.cats || [], vids: (st.vids || []).filter(v => v.kind !== 'f'), gdirs: st.gdirs || [], ytMap: st.ytMap || {}, ytOff: st.ytOff || [], ytLiked: !!st.ytLiked, readImg: st.readImg !== false, ytGone: st.ytGone || [] };
 }
 const stable = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().reduce((a, x) => (a[x] = v[x], a), {}) : v);
 function merge3(b, l, r, key) { // 以 id 合併陣列：只有一邊改就用那邊，兩邊都改以本機為準，一邊刪一邊改則保留
@@ -1037,7 +1108,7 @@ function mergeAll(base, loc, rem) {
     cats: merge3(base.cats, loc.cats, rem.cats, c => c.id),
     vids: merge3(base.vids, loc.vids, rem.vids, v => v.id),
     gdirs: merge3(base.gdirs, loc.gdirs, rem.gdirs, g => g.id),
-    ytMap, ytOff: mergeVal(base.ytOff, loc.ytOff, rem.ytOff), ytLiked: mergeVal(base.ytLiked, loc.ytLiked, rem.ytLiked), readImg: mergeVal(base.readImg, loc.readImg, rem.readImg),
+    ytMap, ytOff: mergeVal(base.ytOff, loc.ytOff, rem.ytOff), ytLiked: mergeVal(base.ytLiked, loc.ytLiked, rem.ytLiked), readImg: mergeVal(base.readImg, loc.readImg, rem.readImg), ytGone: [...new Set([...(rem.ytGone || []), ...(loc.ytGone || [])])].filter(x => !(base.ytGone || []).includes(x) || (loc.ytGone || []).includes(x) && (rem.ytGone || []).includes(x)),
   };
 }
 async function cApi(method, url, body, type) {
@@ -1069,7 +1140,7 @@ async function cloudSync(manual) {
     const before = stable(pick(S));
     // 寫回本機（保留本機資料夾的影片）
     const locals = S.vids.filter(v => v.kind === 'f');
-    Object.assign(S, { cats: merged.cats, gdirs: merged.gdirs, ytMap: merged.ytMap, ytOff: merged.ytOff, ytLiked: merged.ytLiked, readImg: merged.readImg });
+    Object.assign(S, { cats: merged.cats, gdirs: merged.gdirs, ytMap: merged.ytMap, ytOff: merged.ytOff, ytLiked: merged.ytLiked, readImg: merged.readImg, ytGone: merged.ytGone });
     S.vids = [...merged.vids, ...locals];
     if (S.cur !== 'all' && S.cur !== 'none' && !S.cats.some(c => c.id === S.cur)) S.cur = 'all';
     const changed = stable(pick(S)) !== before;
