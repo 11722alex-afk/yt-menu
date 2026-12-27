@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.12';
+const VERSION = '1.9.13';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -251,7 +251,7 @@ function openSheet(html) {
   $('#sheet').scrollTop = 0;
 }
 let onClose = null;
-function closeSheet() { if (onClose) { const f = onClose; onClose = null; f(); } $('#sheet').classList.remove('wide'); $('#sheet').hidden = true; $('#scrim').hidden = true; $('#sheet').innerHTML = ''; }
+function closeSheet() { if (onClose) { const f = onClose; onClose = null; f(); } $('#sheet').classList.remove('wide', 'pl'); $('#sheet').hidden = true; $('#scrim').hidden = true; $('#sheet').innerHTML = ''; }
 $('#scrim').onclick = closeSheet;
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 
@@ -688,23 +688,74 @@ async function localHandle(v) {
 }
 async function localFile(v) { return (await localHandle(v)).fh.getFile(); }
 
+// 本機播放器：照影片比例顯示（不留播放器的黑底），並自動偵測、裁掉影片檔裡燒進去的黑邊
+function fitPlayer(url) {
+  const p = $('#player'), box = $('#pbox');
+  const setAR = (w, h) => { $('#sheet').style.setProperty('--ar', w / h); box.style.aspectRatio = `${w} / ${h}`; };
+  p.addEventListener('loadedmetadata', () => { if (p.videoWidth) setAR(p.videoWidth, p.videoHeight); detectBars(url, p.duration).then(c => c && applyCrop(c)).catch(() => {}); }, { once: true });
+  const fmt = t => { t = Math.max(0, t | 0); const h = t / 3600 | 0, m = (t % 3600) / 60 | 0, s = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+  const upd = () => { if (!p.duration) return; $('#pSeek').value = p.currentTime / p.duration * 1000; $('#pTime').textContent = fmt(p.currentTime) + ' / ' + fmt(p.duration); $('#pIco').setAttribute('d', p.paused ? 'M8 5v14l11-7z' : 'M7 5h4v14H7zM13 5h4v14h-4z'); };
+  ['timeupdate', 'play', 'pause', 'loadedmetadata'].forEach(ev => p.addEventListener(ev, upd));
+  $('#pSeek').oninput = e => { if (p.duration) p.currentTime = e.target.value / 1000 * p.duration; };
+  function applyCrop(c) {
+    const W = p.videoWidth, H = p.videoHeight, cw = W - c.l - c.r, ch = H - c.t - c.b;
+    setAR(cw, ch);
+    Object.assign(p.style, { position: 'absolute', width: W / cw * 100 + '%', height: H / ch * 100 + '%', left: -c.l / cw * 100 + '%', top: -c.t / ch * 100 + '%', maxHeight: 'none', borderRadius: 0 });
+    p.controls = false; $('#pctl').hidden = false; // 原生控制列會被裁掉，改用自己的
+    p.onclick = () => { p.paused ? p.play() : p.pause(); };
+    upd();
+  }
+}
+// 在兩個時間點各取一張畫面，兩張都全黑的邊才算黑邊（避免夜景被誤判）
+async function detectBars(url, dur) {
+  const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.src = url;
+  await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = no; setTimeout(no, 8000); });
+  const W = v.videoWidth, H = v.videoHeight; if (!W || !H) return null;
+  const sw = Math.min(320, W), sh = Math.round(H * sw / W);
+  const cv = document.createElement('canvas'); cv.width = sw; cv.height = sh; const g = cv.getContext('2d', { willReadFrequently: true });
+  const res = [];
+  for (const f of [0.15, 0.5, 0.8]) {
+    v.currentTime = Math.min((dur || v.duration || 10) * f, (v.duration || 10) - 0.5);
+    await new Promise(ok => { v.onseeked = ok; setTimeout(ok, 3000); });
+    g.drawImage(v, 0, 0, sw, sh);
+    const d = g.getImageData(0, 0, sw, sh).data;
+    const lum = (x, y) => { const i = (y * sw + x) * 4; return 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]; };
+    const colDark = x => { for (let y = 0; y < sh; y += 2) if (lum(x, y) > 28) return false; return true; };
+    const rowDark = y => { for (let x = 0; x < sw; x += 2) if (lum(x, y) > 28) return false; return true; };
+    let l = 0; while (l < sw / 2 && colDark(l)) l++;
+    let r = 0; while (r < sw / 2 && colDark(sw - 1 - r)) r++;
+    let t = 0; while (t < sh / 2 && rowDark(t)) t++;
+    let b = 0; while (b < sh / 2 && rowDark(sh - 1 - b)) b++;
+    if (l >= sw / 2 - 1) return null; // 整張黑（片頭），不判斷
+    res.push({ l, r, t, b });
+  }
+  v.removeAttribute('src'); v.load();
+  const k = W / sw, min = a => Math.min(...res.map(x => x[a]));
+  const c = { l: min('l') * k, r: min('r') * k, t: min('t') * k, b: min('b') * k };
+  for (const a of ['l', 'r']) c[a] = c[a] < W * 0.03 ? 0 : Math.ceil(c[a] + k);
+  for (const a of ['t', 'b']) c[a] = c[a] < H * 0.03 ? 0 : Math.ceil(c[a] + k);
+  return c.l || c.r || c.t || c.b ? c : null;
+}
 async function playLocal(id) {
   const v = S.vids.find(x => x.id === id); if (!v) return;
   if (v.img) return imageViewer(id);
   let f;
   try { f = await localFile(v); } catch (e) { toast(e.message === 'perm' ? '需要允許讀取資料夾' : '找不到這個檔案，可能已被移動或刪除'); return; }
   const url = URL.createObjectURL(f);
-  $('#sheet').classList.add('wide');
-  openSheet(`<video id="player" controls autoplay playsinline src="${esc(url)}"></video>
+  $('#sheet').classList.add('pl'); $('#sheet').style.removeProperty('--ar');
+  openSheet(`<div class="pwrap" id="pwrap"><div class="pbox" id="pbox"><video id="player" controls autoplay playsinline src="${esc(url)}"></video></div>
+    <div class="pctl" id="pctl" hidden><button class="icon" id="pPlay" aria-label="播放／暫停"><svg viewBox="0 0 24 24"><path id="pIco" d="M8 5v14l11-7z"/></svg></button><input type="range" id="pSeek" min="0" max="1000" value="0" aria-label="進度"><span id="pTime">0:00</span><button class="icon" id="pFs" aria-label="全螢幕"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div></div>
     <h2 style="margin-top:12px">${esc(v.title)}</h2><p>${esc([dirName(v.dir) + '/' + v.path, fmtSize(v.size)].join(' · '))}</p>
     <div class="row"><button class="btn" id="fsBtn">全螢幕</button><button class="btn" id="pMore">分類／刪除…</button><button class="btn wide" data-close>關閉</button></div>`);
   onClose = () => { const p = $('#player'); if (p) { p.pause(); p.removeAttribute('src'); p.load(); } URL.revokeObjectURL(url); };
   $('#player').onerror = () => toast('瀏覽器無法播放這個格式（常見於 MKV、AVI）');
+  fitPlayer(url);
   if (S.autoSeen && !v.seen) { v.seen = true; save(); render(); }
   $('#sheet').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     if (('close' in b.dataset)) closeSheet();
-    if (b.id === 'fsBtn') $('#player').requestFullscreen?.().catch(() => {});
+    if (b.id === 'fsBtn' || b.id === 'pFs') return document.fullscreenElement ? document.exitFullscreen() : $('#pwrap').requestFullscreen?.().catch(() => {});
+    if (b.id === 'pPlay') { const p = $('#player'); p.paused ? p.play() : p.pause(); }
     if (b.id === 'pMore') { closeSheet(); localSheet(v); }
   };
 }
