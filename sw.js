@@ -1,5 +1,5 @@
 // 版號改了，手機就會換新版
-const VERSION = 'yt-menu-v1.9.9';
+const VERSION = 'yt-menu-v1.9.10';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png'];
 const THUMBS = 'yt-menu-thumbs';
 
@@ -19,10 +19,10 @@ self.addEventListener('fetch', e => {
   }
   if (url.origin !== location.origin) return;
   if (e.request.mode === 'navigate') { // 分享進來的網址帶參數，一律給主頁
-    e.respondWith(fetch(e.request).catch(() => caches.match('index.html')));
+    e.respondWith(fetch(e.request, { cache: 'no-cache' }).catch(() => caches.match('index.html')));
     return;
   }
-  e.respondWith(fetch(e.request).then(res => {
+  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(res => { // 每次跟伺服器確認，改版不會卡在舊檔
     if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(e.request, copy)); }
     return res;
   }).catch(() => caches.match(e.request, { ignoreSearch: true })));
