@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.0';
+const VERSION = '1.10.1';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -237,6 +237,7 @@ function render() {
   $('#list').innerHTML = list.map(itemHtml).join('');
   $('#lTitle').textContent = q ? `搜尋「${q}」` : (S.cur === 'all' ? '全部' : S.cur === 'none' ? '未分類' : S.cur === 'subnew' ? '訂閱新片' : String(S.cur).startsWith('ch:') ? ((S.subs || []).find(c => c.id === S.cur.slice(3))?.title || '頻道') : catName(S.cur));
   $('#lSub').textContent = q ? '' : srcName(S.src);
+  $('#btnUnsub').hidden = !!q || !String(S.cur).startsWith('ch:');
   const nImg = list.filter(v => v.img).length;
   $('#count').textContent = nImg ? `${list.length - nImg} 部影片・${nImg} 張圖片` : `${list.length} 部影片`;
   $('#hideWatched').checked = S.hideWatched;
@@ -970,7 +971,7 @@ async function ytRun(inSync) {
 const SUB_DAYS = 14, SUB_PER = 15;
 async function ytSubsSync() {
   const subs = await ytAll('subscriptions', { part: 'snippet', mine: 'true' });
-  S.subs = subs.map(x => ({ id: x.snippet?.resourceId?.channelId, title: x.snippet?.title || '' })).filter(c => c.id);
+  S.subs = subs.map(x => ({ id: x.snippet?.resourceId?.channelId, title: x.snippet?.title || '', sid: x.id })).filter(c => c.id);
   const ids = new Set(S.subs.map(c => c.id));
   const gone = new Set(S.ytGone || []);
   const fresh = new Map(); // channelId -> items
@@ -1762,6 +1763,31 @@ $('#q').oninput = render;
 $('#hideWatched').onchange = e => { S.hideWatched = e.target.checked; save(); render(); };
 $('#sort').onchange = e => { S.sort = e.target.value; save(); render(); };
 $('#src').onchange = e => { S.src = e.target.value; save(); render(); };
+
+// 退訂頻道（YouTube 上也取消訂閱，先確認）
+$('#btnUnsub').onclick = () => {
+  const cid = String(S.cur).slice(3), c = (S.subs || []).find(x => x.id === cid); if (!c) return;
+  const kept = S.vids.filter(v => v.sub === cid).length;
+  openSheet(`<h2>退訂「${esc(c.title)}」？</h2><p>會在 YouTube 上取消訂閱這個頻道，它的 ${kept} 部新片會從選單移除（已經移到分類收藏的不受影響）。之後要再看，需要到 YouTube 重新訂閱。</p>
+    <div class="row"><button class="btn wide" data-close>取消</button><button class="btn pri wide" id="unsubOk" style="background:#c62828;border-color:#c62828">確定退訂</button></div>`);
+  $('#sheet').onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if ('close' in b.dataset) return closeSheet();
+    if (b.id !== 'unsubOk') return;
+    if (!tokAll()) { closeSheet(); return ytAuth(false, 'ytsync'); }
+    b.disabled = true; b.textContent = '退訂中…';
+    try {
+      let sid = c.sid;
+      if (!sid) { const j = await ytGet('subscriptions', { part: 'id', mine: 'true', forChannelId: cid }); sid = j.items?.[0]?.id; }
+      if (sid) await ytReq('DELETE', 'subscriptions', { id: sid }).catch(err => { if (err.status !== 404) throw err; });
+      S.subs = S.subs.filter(x => x.id !== cid); S.vids = S.vids.filter(v => v.sub !== cid);
+      save(); closeSheet(); history.back(); goHome(); toast(`已退訂「${c.title}」`);
+    } catch (err) {
+      b.disabled = false; b.textContent = '確定退訂';
+      toast(err.message === 'auth' ? 'Google 登入過期，請重新登入後再試' : '退訂失敗：' + err.message);
+    }
+  };
+};
 
 // ---------- 啟動 ----------
 window.__ytmStage = '啟動中：畫首頁';
