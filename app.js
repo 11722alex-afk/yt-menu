@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.5';
+const VERSION = '1.9.6';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -343,17 +343,35 @@ function videoSheet(id) {
 
 // 管理分類
 const newCatIds = new Set(), oldNames = {};
-function catsSheet(focusId) {
-  openSheet(`<h2>管理分類</h2><p>改名直接打字；箭頭調整順序。刪除分類時，裡面的影片會移到「未分類」。</p>
-    <div id="mcList">${S.cats.map((c, i) => `<div class="mc" data-id="${esc(c.id)}">
+// 首頁某一區（本機／雲端…）顯示的分類，跟 renderHome 同一套規則
+function srcCatIds(k) {
+  const src = SOURCES.find(x => x.k === k); if (!src) return null;
+  const base = S.vids.filter(v => !v.hidden && !(v.img && S.readImg === false));
+  const ids = new Set(base.filter(src.test).map(v => v.cat));
+  const used = new Set(base.map(v => v.cat));
+  const roots = new Set([...dirs.map(d => d.cat), ...(S.gdirs || []).map(g => g.cat)]);
+  const emptyIn = dirs.length ? 'local' : (S.gdirs || []).length ? 'drive' : '';
+  if (k === emptyIn) S.cats.forEach(c => { if (!used.has(c.id) && !roots.has(c.id)) ids.add(c.id); });
+  return ids;
+}
+let catScope = null; // 只管理某一區的分類（null = 全部）
+const SRC_NAME = { local: '本機資料夾', drive: '雲端硬碟', yt: 'YouTube', bili: 'B 站' };
+function catsSheet(focusId, scope) {
+  if (scope !== undefined) catScope = scope;
+  const ids = catScope ? srcCatIds(catScope) : null;
+  if (ids) for (const id of newCatIds) ids.add(id);
+  const list = ids ? S.cats.filter(c => ids.has(c.id)) : S.cats;
+  openSheet(`<h2>管理分類${catScope ? `<small style="font-weight:400;color:var(--sub);font-size:14px">・${esc(SRC_NAME[catScope] || '')}</small>` : ''}</h2><p>改名直接打字；箭頭調整順序。刪除分類時，裡面的影片會移到「未分類」。${catScope ? ' <a href="#" id="mcAll">顯示全部分類</a>' : ''}</p>
+    <div id="mcList">${list.map((c, i) => `<div class="mc" data-id="${esc(c.id)}">
       <input type="text" value="${esc(c.name)}" maxlength="30" aria-label="分類名稱">
       <button class="icon" data-mv="-1" aria-label="上移" ${i ? '' : 'disabled'}><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
-      <button class="icon" data-mv="1" aria-label="下移" ${i < S.cats.length - 1 ? '' : 'disabled'}><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button class="icon" data-mv="1" aria-label="下移" ${i < list.length - 1 ? '' : 'disabled'}><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
       <button class="icon" data-delcat="1" aria-label="刪除"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button>
     </div>`).join('') || '<p>還沒有分類。</p>'}</div>
     <div class="row"><button class="btn wide" id="mcNew">＋ 新分類</button><button class="btn pri wide" data-close>完成</button></div>`);
   if (focusId) $(`.mc[data-id="${focusId}"] input`)?.focus();
-  onClose = () => { for (const id of newCatIds) { const c = S.cats.find(x => x.id === id); if (c) { catDirsCreate(c); driveCatCreate(c); } } newCatIds.clear(); };
+  $('#mcAll')?.addEventListener('click', e => { e.preventDefault(); catsSheet(null, null); });
+  onClose = () => { catScope = null; for (const id of newCatIds) { const c = S.cats.find(x => x.id === id); if (c) { catDirsCreate(c); driveCatCreate(c); } } newCatIds.clear(); };
   $('#mcList').addEventListener('focusin', e => { const r = e.target.closest('.mc'); const c = r && S.cats.find(x => x.id === r.dataset.id); if (c) oldNames[c.id] ??= c.name; });
   $('#mcList').addEventListener('change', e => { const r = e.target.closest('.mc'); const c = r && S.cats.find(x => x.id === r.dataset.id); if (!c || newCatIds.has(c.id)) return; const o = oldNames[c.id]; delete oldNames[c.id]; if (o && o !== c.name) { catDirsRename(c, o); driveCatRename(c, o); } });
   $('#mcList').oninput = e => { const r = e.target.closest('.mc'); const c = S.cats.find(x => x.id === r.dataset.id); if (c) { c.name = e.target.value.trim() || c.name; save(); renderCats(); } };
@@ -363,7 +381,10 @@ function catsSheet(focusId) {
     if (b.id === 'mcNew') { let n = '新分類', k = 2; while (S.cats.some(c => c.name === n)) n = '新分類 ' + k++; const c = catByName(n); newCatIds.add(c.id); save(); render(); catsSheet(c.id); $(`.mc[data-id="${c.id}"] input`)?.select(); return; }
     const r = b.closest('.mc'); if (!r) return;
     const i = S.cats.findIndex(x => x.id === r.dataset.id);
-    if (b.dataset.mv) { const j = i + +b.dataset.mv; [S.cats[i], S.cats[j]] = [S.cats[j], S.cats[i]]; save(); render(); catsSheet(); return; }
+    if (b.dataset.mv) { // 跟清單裡相鄰的那個交換（只看這一區的分類時，跳過其他區的）
+      const k = list.findIndex(x => x.id === r.dataset.id), o = list[k + +b.dataset.mv]; if (!o) return;
+      const j = S.cats.indexOf(o); [S.cats[i], S.cats[j]] = [S.cats[j], S.cats[i]]; save(); render(); catsSheet(); return;
+    }
     if (b.dataset.delcat) {
       snap(); const c = S.cats[i]; S.cats.splice(i, 1);
       S.vids.forEach(v => { if (v.cat === c.id) v.cat = null; });
@@ -1465,7 +1486,7 @@ function renderHome() {
       ...S.cats.filter(c => by.has(c.id)).map(c => tileHtml(s.k, c.id, c.name, by.get(c.id).filter(vis))),
       ...(by.has('none') ? [tileHtml(s.k, 'none', '未分類', by.get('none').filter(vis))] : [])];
     const [st, btn, act] = srcStatus(s.k);
-    const catBtns = (s.k === 'local' && dirs.length) || (s.k === 'drive' && (S.gdirs || []).length) ? '<button class="btn" data-hact="newcat">＋ 分類</button><button class="btn" data-hact="cats">管理分類</button>' : '';
+    const catBtns = (s.k === 'local' && dirs.length) || (s.k === 'drive' && (S.gdirs || []).length) ? `<button class="btn" data-hact="newcat" data-src="${s.k}">＋ 分類</button><button class="btn" data-hact="cats" data-src="${s.k}">管理分類</button>` : '';
     html += `<section class="hsec src"><div class="hhead"><h2>${esc(s.name)}<small>${items.length}</small></h2><span>${esc(st)}</span>${catBtns}${btn ? `<button class="btn" data-hact="${act}">${esc(btn === '管理' ? '資料夾' : btn)}</button>` : ''}</div>
       <div class="tiles">${tiles.join('')}</div></section>`;
   }
@@ -1493,8 +1514,9 @@ $('#home').addEventListener('click', e => {
   if (a === 'dirs') foldersSheet();
   if (a === 'addlocal') FS ? addDir() : toast('這個瀏覽器不支援本機資料夾，請用 Chrome 或 Edge');
   if (a === 'adddrive') drivePicker();
-  if (a === 'cats') catsSheet();
-  if (a === 'newcat') { catsSheet(); $('#mcNew').click(); }
+  const sc = b.dataset.src || null;
+  if (a === 'cats') catsSheet(null, sc);
+  if (a === 'newcat') { catsSheet(null, sc); $('#mcNew').click(); }
 });
 $('#btnBack').onclick = () => { if (location.hash === '#list') history.back(); else goHome(); };
 
