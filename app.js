@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -999,23 +999,28 @@ async function drivePicker(stack) {
   if (!ytTok(true)) return ytAuth(false, 'drivePick');
   stack ||= [{ id: 'root', name: '我的雲端硬碟' }];
   const cur = stack[stack.length - 1];
-  openSheet(`<h2>選擇雲端硬碟資料夾</h2><p>${esc(stack.map(s => s.name).join(' / '))}</p><p>讀取中…</p>`);
+  const crumbs = `<nav class="crumbs">${stack.map((s, i) => `<button data-depth="${i}"${i === stack.length - 1 ? ' class="on"' : ''}>${esc(s.name)}</button>`).join('<span>›</span>')}</nav>`;
+  $('#sheet').classList.add('wide');
+  openSheet(`<h2>選擇雲端硬碟資料夾</h2>${crumbs}<p>讀取中…</p>`);
   let folders;
   try {
     folders = cur.id === 'shared'
       ? await dList(`sharedWithMe and mimeType='${FOLDER}' and trashed=false`, 'id,name')
       : await dList(`'${qEsc(cur.id)}' in parents and mimeType='${FOLDER}' and trashed=false`, 'id,name');
   } catch (e) { closeSheet(); return driveErr(e); }
-  openSheet(`<h2>選擇雲端硬碟資料夾</h2><p>${esc(stack.map(s => s.name).join(' / '))}</p>
-    <div class="menu">
-      ${stack.length > 1 ? '<button data-up="1">⬅ 上一層</button>' : '<button data-fid="shared" data-fname="與我共用">📁 與我共用的資料夾</button>'}
-      ${folders.map(f => `<button data-fid="${esc(f.id)}" data-fname="${esc(f.name)}">📁 ${esc(f.name)}</button>`).join('') || '<p>這裡沒有子資料夾。</p>'}
+  const fico = '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+  openSheet(`<h2>選擇雲端硬碟資料夾</h2>${crumbs}
+    <div class="fgrid">
+      ${stack.length > 1 ? `<button data-up="1">${'<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>'}<span>上一層</span></button>` : `<button data-fid="shared" data-fname="與我共用">${fico}<span>與我共用的資料夾</span></button>`}
+      ${folders.map(f => `<button data-fid="${esc(f.id)}" data-fname="${esc(f.name)}">${fico}<span>${esc(f.name)}</span></button>`).join('')}
     </div>
-    <div class="row">${cur.id === 'shared' ? '' : `<button class="btn pri wide" id="pickThis">選這個資料夾（${esc(cur.name)}）</button>`}<button class="btn wide" data-close>取消</button></div>`);
+    ${folders.length ? '' : '<p style="margin-top:12px">這裡沒有子資料夾。</p>'}
+    <div class="sbar">${cur.id === 'shared' ? '<span>請點一個共用資料夾進去</span>' : `<button class="btn pri" id="pickThis">選這個資料夾：${esc(cur.name)}</button>`}<button class="btn" data-close>取消</button></div>`);
   $('#sheet').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     if ('close' in b.dataset) return closeSheet();
     if (b.dataset.up) return drivePicker(stack.slice(0, -1));
+    if (b.dataset.depth) return drivePicker(stack.slice(0, +b.dataset.depth + 1));
     if (b.dataset.fid) return drivePicker([...stack, { id: b.dataset.fid, name: b.dataset.fname }]);
     if (b.id === 'pickThis') addDriveDir(cur);
   };

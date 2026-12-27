@@ -105,3 +105,27 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .frow .btn{min-height:40px;padding:0 12px;font-size:14px;background:var(--bg)}
 .sheet.wide{max-height:92vh;max-width:1240px}
 .menu input[type=checkbox]{flex:none}
+
+/* 選資料夾：手機一欄清單＋底部固定按鈕；電腦多欄格子 */
+.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;margin:-4px 0 12px;font-size:14px;color:var(--sub)}
+.crumbs button{border:0;background:none;color:var(--sub);padding:6px 6px;border-radius:8px;min-height:36px}
+.crumbs button.on{color:var(--ink);font-weight:600}
+.crumbs button:not(.on):hover{background:var(--card)}
+.fgrid{display:grid;gap:2px;margin:0 -8px}
+.fgrid button{display:flex;align-items:center;gap:12px;min-height:50px;padding:0 12px;border:0;background:none;border-radius:10px;text-align:left;font-size:16px}
+.fgrid button svg{flex:none;color:#e0a526;fill:color-mix(in srgb,#e0a526 25%,transparent)}
+.fgrid button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fgrid button:active,.fgrid button:hover{background:var(--card)}
+.sbar{position:sticky;bottom:calc(-20px - env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;margin:12px -16px calc(-20px - env(safe-area-inset-bottom));padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+.sbar .btn{min-height:46px}
+.sbar .pri{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sbar span{flex:1;color:var(--sub);font-size:14px}
+@media(min-width:900px){
+  .sheet{top:5vh;bottom:auto;border-radius:18px;max-height:90vh;padding:20px 24px 20px}
+  .sbar{margin:12px -24px -20px;padding:12px 24px;bottom:-20px}
+  .sheet .grab{display:none}
+  .fgrid{grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px;margin:0}
+  .fgrid button{border:1px solid var(--line);min-height:56px}
+  .sbar{justify-content:flex-end}
+  .sbar .pri{flex:none;max-width:60%}
+}
