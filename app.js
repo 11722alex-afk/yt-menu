@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -353,22 +353,30 @@ function catsSheet(focusId) {
 // 設定選單
 function menuSheet() {
   const gone = S.vids.filter(v => v.gone).length;
-  openSheet(`<h2>選單</h2><div class="menu">
-    <button data-act="cats">管理分類</button>
-    <button data-act="ytsync">Google 登入與 YouTube 同步${S.ytClient ? '（已設定）' : ''}</button>
-    <label><input type="file" id="fTakeout" accept=".csv,.json,text/csv,application/json" multiple hidden>匯入 Google Takeout 播放清單（CSV）</label>
-    <button data-act="export">下載備份檔</button>
-    <label><input type="file" id="fBackup" accept=".json,application/json" hidden>從備份檔還原</label>
-    <button data-act="titles">重新抓所有標題</button>
-    ${gone ? `<button data-act="purge" class="dang">清掉 ${gone} 部已刪除／私人影片</button>` : ''}
-    <label><input type="checkbox" id="optApp" ${S.useApp ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 用 YouTube App 開啟（Android）</label>
-    <label><input type="checkbox" id="optSeen" ${S.autoSeen ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 點開影片後自動標記看過</label>
-    ${FS ? '<button data-act="addDir">加入本機影片資料夾</button>' : '<button disabled style="opacity:.5">加入本機影片資料夾（這個瀏覽器不支援，請用 Chrome 或 Edge）</button>'}
-    ${FS && dirs.length ? '<button data-act="dirs">管理本機資料夾</button>' : ''}
-    <button data-act="gpick">加入 Google 雲端硬碟資料夾</button>
-    ${needDrive() ? '<button data-act="gdirs">管理雲端硬碟資料夾</button>' : ''}
-    <button data-act="help">怎麼從 YouTube 搬現有收藏？</button>
-  </div><p style="margin-top:12px">資料只存在這支手機的瀏覽器裡，換手機或清除資料前記得先下載備份。v${VERSION}</p>`);
+  $('#sheet').classList.add('wide');
+  openSheet(`<h2>選單</h2><div class="msec">
+    <section><h3>分類與顯示</h3><div class="menu">
+      <button data-act="cats">管理分類</button>
+      <label><input type="checkbox" id="optApp" ${S.useApp ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 用 YouTube／B 站 App 開啟（Android）</label>
+      <label><input type="checkbox" id="optSeen" ${S.autoSeen ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 點開影片後自動標記看過</label>
+    </div></section>
+    <section><h3>資料夾</h3><div class="menu">
+      ${FS ? '<button data-act="addDir">＋ 加入本機影片資料夾</button>' : '<button disabled style="opacity:.5">本機資料夾（請用 Chrome 或 Edge）</button>'}
+      <button data-act="gpick">＋ 加入 Google 雲端硬碟資料夾</button>
+      <button data-act="dirs">管理資料夾（重新掃描、移除）</button>
+    </div></section>
+    <section><h3>YouTube</h3><div class="menu">
+      <button data-act="ytsync">Google 登入與自動同步${S.ytClient ? '（已設定）' : ''}</button>
+      <label><input type="file" id="fTakeout" accept=".csv,.json,text/csv,application/json" multiple hidden>匯入 Google Takeout 播放清單</label>
+      <button data-act="titles">重新抓所有標題</button>
+      ${gone ? `<button data-act="purge" class="dang">清掉 ${gone} 部已刪除／私人影片</button>` : ''}
+      <button data-act="help">怎麼搬現有收藏？</button>
+    </div></section>
+    <section><h3>備份</h3><div class="menu">
+      <button data-act="export">下載備份檔</button>
+      <label><input type="file" id="fBackup" accept=".json,application/json" hidden>從備份檔還原</label>
+    </div><p style="margin:8px 0 0">資料只存在這台裝置的瀏覽器裡，換裝置或清除資料前記得先下載備份。v${VERSION}</p></section>
+  </div>`);
   $('#optApp').onchange = e => { S.useApp = e.target.checked; save(); render(); };
   $('#optSeen').onchange = e => { S.autoSeen = e.target.checked; save(); };
   $('#fTakeout').onchange = e => importFiles([...e.target.files]);
@@ -383,9 +391,8 @@ function menuSheet() {
     if (a === 'help') helpSheet();
     if (a === 'ytsync') ytSheet();
     if (a === 'addDir') addDir();
-    if (a === 'dirs') dirsSheet();
+    if (a === 'dirs') foldersSheet();
     if (a === 'gpick') drivePicker();
-    if (a === 'gdirs') driveDirsSheet();
   };
 }
 function helpSheet() {
@@ -656,18 +663,39 @@ function confirmDelete(v) {
   };
 }
 
-function dirsSheet() {
-  openSheet(`<h2>本機資料夾</h2><p>移除資料夾只會把它的影片移出清單，不會刪除任何檔案。</p>
-    <div class="menu">${dirs.map(d => `<div class="mc" data-dir="${esc(d.id)}"><span style="flex:1;padding:0 12px">${esc(d.name)}<br><small style="color:var(--sub)">${S.vids.filter(v => v.dir === d.id).length} 部${d.ok ? '' : ' · 尚未允許'}</small></span>
-      <button class="btn" data-rescan="1">重新掃描</button><button class="btn dang" data-rmdir="1">移除</button></div>`).join('')}</div>
-    <div class="row"><button class="btn wide" id="dAdd">＋ 加入資料夾</button><button class="btn pri wide" data-close>完成</button></div>`);
+function dirsSheet() { foldersSheet(); }
+// 資料夾總管：本機與雲端硬碟資料夾放在同一頁
+function foldersSheet() {
+  const gd = S.gdirs || [];
+  const row = (attr, id, name, n, note) => `<div class="frow" ${attr}="${esc(id)}"><div><b>${esc(name)}</b><small>${n} 部${note}</small></div>
+      <button class="btn" data-rescan="1">重新掃描</button><button class="btn dang" data-rm="1">移除</button></div>`;
+  $('#sheet').classList.add('wide');
+  openSheet(`<h2>資料夾</h2><p>「移除」只會把資料夾的影片移出選單，不會刪除任何檔案。</p>
+    <div class="msec">
+      <section><h3>本機資料夾</h3>
+        ${dirs.map(d => row('data-dir', d.id, d.name, S.vids.filter(v => v.dir === d.id).length, d.ok ? '' : ' · 尚未允許')).join('') || '<p>還沒有加入本機資料夾。</p>'}
+        ${FS ? '<button class="btn wide" id="dAdd" style="margin-top:8px;width:100%">＋ 加入本機資料夾</button>' : '<p>這個瀏覽器不支援本機資料夾，請用 Chrome 或 Edge。</p>'}
+      </section>
+      <section><h3>Google 雲端硬碟資料夾</h3>
+        ${gd.map(g => row('data-gd', g.id, g.name, S.vids.filter(v => v.gdir === g.id).length, '')).join('') || '<p>還沒有加入雲端硬碟資料夾。</p>'}
+        <button class="btn wide" id="gAdd" style="margin-top:8px;width:100%">＋ 加入雲端硬碟資料夾</button>
+      </section>
+    </div>
+    <div class="row"><button class="btn pri wide" data-close>完成</button></div>`);
   $('#sheet').onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (('close' in b.dataset)) return closeSheet();
+    if ('close' in b.dataset) return closeSheet();
     if (b.id === 'dAdd') return addDir();
-    const d = dirs.find(x => x.id === b.closest('[data-dir]')?.dataset.dir); if (!d) return;
-    if (b.dataset.rescan) { closeSheet(); if (d.ok || await grant(d)) { S.vids.forEach(v => { if (v.dir === d.id) delete v.hidden; }); scanDir(d, true); } }
-    if (b.dataset.rmdir) { await removeDir(d); closeSheet(); }
+    if (b.id === 'gAdd') return drivePicker();
+    const d = dirs.find(x => x.id === b.closest('[data-dir]')?.dataset.dir);
+    if (d) {
+      if (b.dataset.rescan) { closeSheet(); if (d.ok || await grant(d)) { S.vids.forEach(v => { if (v.dir === d.id) delete v.hidden; }); scanDir(d, true); } }
+      if (b.dataset.rm) { await removeDir(d); foldersSheet(); }
+      return;
+    }
+    const g = gd.find(x => x.id === b.closest('[data-gd]')?.dataset.gd); if (!g) return;
+    if (b.dataset.rescan) { closeSheet(); if (ytTok(true)) driveScan(g, true); else ytAuth(false, 'drivescan'); }
+    if (b.dataset.rm) { removeDriveDir(g); foldersSheet(); }
   };
 }
 
@@ -1051,20 +1079,7 @@ function removeDriveDir(gd, vanished) {
   save(); render();
   toast((vanished ? `找不到雲端資料夾「${gd.name}」，已從選單移除` : `已移除雲端資料夾「${gd.name}」（雲端檔案沒動）`) + (n ? `，也清掉 ${n} 個空分類` : ''));
 }
-function driveDirsSheet() {
-  openSheet(`<h2>雲端硬碟資料夾</h2><p>移除只會把影片移出選單，不會刪除雲端檔案。</p>
-    <div class="menu">${(S.gdirs || []).map(g => `<div class="mc" data-gd="${esc(g.id)}"><span style="flex:1;padding:0 12px">${esc(g.name)}<br><small style="color:var(--sub)">${S.vids.filter(v => v.gdir === g.id).length} 部</small></span>
-      <button class="btn" data-rescan="1">重新掃描</button><button class="btn dang" data-rm="1">移除</button></div>`).join('')}</div>
-    <div class="row"><button class="btn wide" id="gAdd">＋ 加入雲端資料夾</button><button class="btn pri wide" data-close>完成</button></div>`);
-  $('#sheet').onclick = e => {
-    const b = e.target.closest('button'); if (!b) return;
-    if ('close' in b.dataset) return closeSheet();
-    if (b.id === 'gAdd') return drivePicker();
-    const gd = (S.gdirs || []).find(x => x.id === b.closest('[data-gd]')?.dataset.gd); if (!gd) return;
-    if (b.dataset.rescan) { closeSheet(); if (ytTok(true)) driveScan(gd, true); else ytAuth(false, 'drivescan'); }
-    if (b.dataset.rm) { removeDriveDir(gd); closeSheet(); }
-  };
-}
+function driveDirsSheet() { foldersSheet(); }
 
 // 雲端影片：分類 ↔ 雲端子資料夾
 const subPending = new Map();
@@ -1191,6 +1206,8 @@ $('#list').addEventListener('click', e => {
 $('#list').addEventListener('contextmenu', e => { const it = e.target.closest('.item'); if (it) { e.preventDefault(); videoSheet(it.dataset.id); } });
 $('#fab').onclick = () => addSheet('');
 $('#btnMenu').onclick = menuSheet;
+$('#btnFolders').onclick = foldersSheet;
+$('#btnAddDir').onclick = () => FS ? addDir() : drivePicker();
 $('#btnSearch').onclick = () => { const s = $('#searchBar'); s.hidden = !s.hidden; if (!s.hidden) $('#q').focus(); else { $('#q').value = ''; render(); } };
 $('#q').oninput = render;
 $('#hideWatched').onchange = e => { S.hideWatched = e.target.checked; save(); render(); };
