@@ -64,6 +64,18 @@
 <section id="sheet" class="sheet" hidden role="dialog" aria-modal="true"></section>
 <div id="toast" class="toast" hidden></div>
 
+<script>
+// 看門狗：app.js 5 秒內沒啟動好，就顯示提示和「清除快取重新載入」
+setTimeout(function(){ if (window.__ytmOk) return;
+  var d=document.createElement('div'); d.style.cssText='position:fixed;left:12px;right:12px;top:70px;z-index:99;background:#fff3f0;color:#a40000;border:1px solid #e0a0a0;border-radius:10px;padding:12px;font-size:14px';
+  d.innerHTML='影片選單沒有正常啟動（'+(window.__ytmStage||'app.js 沒有執行')+'）。請截圖給 Claude，或按：<button id="wdFix" style="margin-left:8px;padding:6px 10px">清除快取重新載入</button>';
+  document.body.appendChild(d);
+  document.getElementById('wdFix').onclick=function(){ Promise.all([
+    navigator.serviceWorker?navigator.serviceWorker.getRegistrations().then(function(rs){return Promise.all(rs.map(function(r){return r.unregister()}))}):0,
+    window.caches?caches.keys().then(function(ks){return Promise.all(ks.map(function(k){return caches.delete(k)}))}):0
+  ]).then(function(){ location.reload(); }); };
+}, 5000);
+</script>
 <script src="app.js"></script>
 </body>
 </html>

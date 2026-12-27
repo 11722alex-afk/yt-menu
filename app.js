@@ -1,6 +1,7 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.7';
+const VERSION = '1.9.8';
+window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 // 出錯時直接顯示在畫面上，方便截圖回報（不然只會看到一片空白）
@@ -1611,8 +1612,10 @@ $('#sort').onchange = e => { S.sort = e.target.value; save(); render(); };
 $('#src').onchange = e => { S.src = e.target.value; save(); render(); };
 
 // ---------- 啟動 ----------
+window.__ytmStage = '啟動中：畫首頁';
 S.home = true; if (location.hash === '#list') history.replaceState(null, '', location.pathname + location.search);
 render();
+window.__ytmStage = '啟動中：讀資料夾與同步';
 fetchTitles();
 initLocal();
 {
@@ -1625,3 +1628,4 @@ initLocal();
   ytAutoStart(!!shared);
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+window.__ytmOk = true;
