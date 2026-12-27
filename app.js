@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.11';
+const VERSION = '1.9.12';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -264,10 +264,28 @@ function toast(msg, undoable) {
   clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, undoable ? 6000 : 2500);
 }
 
-const catPick = (sel, extraNone) => `<div class="pick">${S.cats.map(c =>
+// src：只列出這部影片所屬小區（本機／雲端／YouTube／B 站）的分類，其他的收在「更多分類」
+const srcOfVid = v => v.kind === 'f' ? 'local' : v.kind === 'g' ? 'drive' : v.kind === 'b' ? 'bili' : 'yt';
+function catPick(sel, extraNone, src) {
+  let cats = S.cats, more = false;
+  if (src) {
+    const ids = srcCatIds(src) || new Set();
+    if (src === 'yt') Object.values(S.ytMap || {}).forEach(id => ids.add(id));
+    if (sel) ids.add(sel);
+    const f = S.cats.filter(c => ids.has(c.id));
+    if (f.length < S.cats.length) { cats = f; more = true; }
+  }
+  return `<div class="pick">${cats.map(c =>
   `<button class="chip${sel === c.id ? ' on' : ''}" data-pick="${esc(c.id)}">${esc(c.name)}</button>`).join('')}
   ${extraNone ? `<button class="chip${!sel ? ' on' : ''}" data-pick="">未分類</button>` : ''}
+  ${more ? `<button class="chip add" data-allcats="1" data-sel="${esc(sel || '')}">更多分類…</button>` : ''}
   <button class="chip add" data-newcat="1">＋ 新分類</button></div>`;
+}
+document.addEventListener('click', e => { // 「更多分類…」展開全部
+  const b = e.target.closest('[data-allcats]'); if (!b) return;
+  e.stopPropagation(); e.preventDefault();
+  const w = b.closest('.pick'); if (w) w.outerHTML = catPick(b.dataset.sel || null, true);
+}, true);
 
 // 加入影片面板（也用於「分享到這裡」）
 function addSheet(prefill) {
@@ -318,7 +336,7 @@ function videoSheet(id) {
   if (v.kind === 'f') return localSheet(v);
   if (v.kind === 'g') return driveSheet(v);
   openSheet(`<div class="vhead"><div class="th"><img alt="" src="${esc(thumb(v.id))}"></div><div><div class="t">${esc(v.title || v.id)}</div><div class="s" style="color:var(--sub);font-size:13px">${esc(v.author)}</div></div></div>
-    <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true)}</div>
+    <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true, srcOfVid(v))}</div>
     <h3>其他</h3><div class="menu">
       <button data-act="seen">${v.seen ? '標記為還沒看' : '標記為看過'}</button>
       <button data-act="rename">修改標題</button>
@@ -693,7 +711,7 @@ async function playLocal(id) {
 
 function localSheet(v) {
   openSheet(`<div class="vhead"><div class="th"><img alt="" src="${esc(localThumb(v))}"></div><div><div class="t">${esc(v.title)}</div><div class="s" style="color:var(--sub);font-size:13px;overflow-wrap:anywhere">${esc(dirName(v.dir) + '/' + v.path)} · ${esc(fmtSize(v.size))}</div></div></div>
-    <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true)}</div>
+    <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true, srcOfVid(v))}</div>
     <h3>其他</h3><div class="menu">
       <button data-act="play">播放</button>
       <button data-act="seen">${v.seen ? '標記為還沒看' : '標記為看過'}</button>
@@ -1410,7 +1428,7 @@ async function moveDriveTo(v, catId) {
 }
 function driveSheet(v) {
   openSheet(`<div class="vhead"><div class="th"><img alt="" src="${esc(v.pic || PH)}"></div><div><div class="t">${esc(v.title)}</div><div class="s" style="color:var(--sub);font-size:13px;overflow-wrap:anywhere">雲端：${esc(((S.gdirs || []).find(g => g.id === v.gdir)?.name || '') + '/' + v.path)} · ${esc(fmtSize(v.size))}</div></div></div>
-    <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true)}</div>
+    <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true, srcOfVid(v))}</div>
     <h3>其他</h3><div class="menu">
       <button data-act="seen">${v.seen ? '標記為還沒看' : '標記為看過'}</button>
       <button data-act="rename">修改標題</button>
