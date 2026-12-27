@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.8';
+const VERSION = '1.9.9';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -22,8 +22,15 @@ function blank() {
   return { cats: [], vids: [], cur: 'all', hideWatched: false, sort: 'new', lastCat: null, useApp: true, autoSeen: false, src: 'all', ytAuto: true };
 }
 function load() {
-  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && Array.isArray(d.vids)) return Object.assign(blank(), d); } catch (e) {}
+  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && Array.isArray(d.vids)) return clean(Object.assign(blank(), d)); } catch (e) {}
   return blank();
+}
+// 清掉壞掉的項目（例如舊版排序 bug 留下的空分類），避免整個畫面出不來
+function clean(st) {
+  st.cats = (st.cats || []).filter(c => c && c.id && typeof c.name === 'string');
+  st.vids = (st.vids || []).filter(v => v && v.id);
+  if (st.gdirs) st.gdirs = st.gdirs.filter(g => g && g.id);
+  return st;
 }
 function save(quiet) { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('儲存失敗：手機空間不足？'); } if (!quiet && typeof cloudLater === 'function') cloudLater(); }
 let undoSnap = null;
@@ -392,7 +399,8 @@ function catsSheet(focusId, scope) {
     const i = S.cats.findIndex(x => x.id === r.dataset.id);
     if (b.dataset.mv) { // 跟清單裡相鄰的那個交換（只看這一區的分類時，跳過其他區的）
       const k = list.findIndex(x => x.id === r.dataset.id), o = list[k + +b.dataset.mv]; if (!o) return;
-      const j = S.cats.indexOf(o); [S.cats[i], S.cats[j]] = [S.cats[j], S.cats[i]]; save(); render(); catsSheet(); return;
+      const j = S.cats.findIndex(x => x.id === o.id); if (i < 0 || j < 0) return catsSheet(); // 用 id 找，清單可能被同步換過
+      [S.cats[i], S.cats[j]] = [S.cats[j], S.cats[i]]; save(); render(); catsSheet(); return;
     }
     if (b.dataset.delcat) {
       snap(); const c = S.cats[i]; S.cats.splice(i, 1);
@@ -1127,7 +1135,7 @@ function tokAll() {
 const appTok = () => { const t = tokScopes(); return t && /drive\.appdata|auth\/drive(\s|$)/.test(t.scope || '') ? t.t : null; };
 // 只同步「資料」，不含畫面狀態與本機資料夾影片
 function pick(st) {
-  return { cats: st.cats || [], vids: (st.vids || []).filter(v => v.kind !== 'f'), gdirs: st.gdirs || [], ytMap: st.ytMap || {}, ytOff: st.ytOff || [], ytLiked: !!st.ytLiked, readImg: st.readImg !== false, ytGone: st.ytGone || [] };
+  return { cats: (st.cats || []).filter(c => c && c.id), vids: (st.vids || []).filter(v => v && v.id && v.kind !== 'f'), gdirs: (st.gdirs || []).filter(g => g && g.id), ytMap: st.ytMap || {}, ytOff: st.ytOff || [], ytLiked: !!st.ytLiked, readImg: st.readImg !== false, ytGone: st.ytGone || [] };
 }
 const stable = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().reduce((a, x) => (a[x] = v[x], a), {}) : v);
 function merge3(b, l, r, key) { // 以 id 合併陣列：只有一邊改就用那邊，兩邊都改以本機為準，一邊刪一邊改則保留
@@ -1189,8 +1197,8 @@ async function cloudSync(manual) {
     const list = await cApi('GET', D + '?' + new URLSearchParams({ spaces: 'appDataFolder', q: `name='${SYNC_FILE}' and trashed=false`, fields: 'files(id,modifiedTime)', pageSize: 10 }));
     const f = (list.files || [])[0];
     let rem = null;
-    if (f) { const j = await cApi('GET', D + '/' + f.id + '?alt=media'); rem = j && j.data ? Object.assign(pick({}), j.data) : null; }
-    let base = pick({}); try { const b = JSON.parse(localStorage.getItem(BASE)); if (b) base = Object.assign(pick({}), b); } catch (e) {}
+    if (f) { const j = await cApi('GET', D + '/' + f.id + '?alt=media'); rem = j && j.data ? pick(Object.assign(pick({}), j.data)) : null; }
+    let base = pick({}); try { const b = JSON.parse(localStorage.getItem(BASE)); if (b) base = pick(Object.assign(pick({}), b)); } catch (e) {}
     // 注意：從這裡到寫回 S 之間不能有 await，否則同時掃描資料夾新增的分類會被蓋掉
     const loc = JSON.parse(JSON.stringify(pick(S)));
     const merged = rem ? mergeAll(base, loc, rem) : loc;
