@@ -188,3 +188,5 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
   .pside .seg .btn{flex:1}
 }
 @media(max-width:899px){#pSize{display:none}}
+.hgrid .hhead{flex-wrap:wrap}
+.hgrid .hhead span{order:9;flex-basis:100%;margin:2px 0 0}
