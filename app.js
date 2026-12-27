@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -16,7 +16,7 @@ function load() {
   try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && Array.isArray(d.vids)) return Object.assign(blank(), d); } catch (e) {}
   return blank();
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('儲存失敗：手機空間不足？'); } }
+function save(quiet) { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('儲存失敗：手機空間不足？'); } if (!quiet && typeof cloudLater === 'function') cloudLater(); }
 let undoSnap = null;
 function snap() { undoSnap = JSON.stringify(S); }
 function undo() { if (!undoSnap) return; S = Object.assign(blank(), JSON.parse(undoSnap)); undoSnap = null; save(); render(); toast('已復原'); }
@@ -720,7 +720,7 @@ function ytTok(drive) { try { const t = JSON.parse(localStorage.getItem(TOK)); i
 function ytAuth(silent, after) {
   const st = uid();
   try { sessionStorage.setItem('ytst', st); sessionStorage.setItem('gAfter', after || ''); if (silent) sessionStorage.setItem('ytSilentAt', Date.now()); } catch (e) {}
-  const scope = [YT_SCOPE, ...(needDrive() || /^drive/.test(after || '') ? [DRIVE_SCOPE] : [])].join(' ');
+  const scope = [YT_SCOPE, ...(needDrive() || /^drive/.test(after || '') ? [DRIVE_SCOPE] : []), ...(syncOn() ? [APP_SCOPE] : [])].join(' ');
   const p = new URLSearchParams({ client_id: S.ytClient, redirect_uri: REDIRECT, response_type: 'token', scope, state: st, include_granted_scopes: 'true' });
   if (silent) p.set('prompt', 'none');
   location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + p;
@@ -793,15 +793,17 @@ function ytBar(msg, btn) {
   if (!msg) { bar?.remove(); return; }
   if (!bar) { bar = document.createElement('div'); bar.id = 'ytBar'; bar.className = 'auth'; $('.bar').after(bar); }
   bar.innerHTML = `<span>${esc(msg)}</span>${btn ? `<button class="btn pri" id="ytBarBtn">${esc(btn)}</button>` : ''}`;
-  if (btn) $('#ytBarBtn').onclick = () => { if (!ytTok(needDrive())) return ytAuth(false); ytBar(null); if (ytOn()) ytSync(true); if (needDrive()) driveScanAll(true); };
+  if (btn) $('#ytBarBtn').onclick = () => { if (!tokAll()) return ytAuth(false); ytBar(null); cloudSync(false); if (ytOn()) ytSync(true); if (needDrive()) driveScanAll(true); };
 }
 function ytAutoStart(sharing) {
   const r = ytReturn();
   if (r === 'ok') {
     let after = ''; try { after = sessionStorage.getItem('gAfter') || ''; sessionStorage.removeItem('gAfter'); } catch (e) {}
     if (after === 'drivePick') drivePicker();
-    if (ytOn() && after !== 'drivePick' && after !== 'drivescan') ytSync(after === 'ytsync');
-    if (needDrive()) driveScanAll(after === 'drivescan');
+    cloudSync(after === 'cloud').then(() => {
+      if (ytOn() && after !== 'drivePick' && after !== 'drivescan' && after !== 'cloud') ytSync(after === 'ytsync');
+      if (needDrive()) driveScanAll(after === 'drivescan');
+    });
     return;
   }
   if (r && r !== 'bad') { // 靜默登入失敗（需要再按一次同意）
@@ -812,8 +814,9 @@ function ytAutoStart(sharing) {
   const stale = t => Date.now() - (t || 0) > 30 * 60000; // 30 分鐘內同步過就不再跑
   const wantYT = ytOn() && S.ytAuto !== false && stale(S.ytLast);
   const wantDrive = needDrive() && stale(S.gLast);
-  if (!wantYT && !wantDrive) return;
-  if (ytTok(needDrive())) { if (wantYT) ytSync(false); if (wantDrive) driveScanAll(false); return; }
+  const wantSync = syncOn();
+  if (tokAll()) { cloudSync(false).then(() => { if (wantYT) ytSync(false); if (wantDrive) driveScanAll(false); }); return; }
+  if (!wantYT && !wantDrive && !(wantSync && Date.now() - (S.cLast || 0) > 10 * 60000)) return;
   let last = 0; try { last = +sessionStorage.getItem('ytSilentAt') || 0; } catch (e) {}
   if (Date.now() - last > 10 * 60000) ytAuth(true);
   else ytBar('Google 需要再登入一次才能同步', '登入並同步');
@@ -831,7 +834,9 @@ function ytSheet() {
       <label><input type="checkbox" id="ytOnChk" ${ytOn() && S.ytClient ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 同步 YouTube 播放清單</label>
       <label><input type="checkbox" id="ytAutoChk" ${S.ytAuto !== false ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 打開 App 時自動同步</label>
       <label><input type="checkbox" id="ytLikedChk" ${S.ytLiked ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 也同步「喜歡的影片」</label>
+      <label><input type="checkbox" id="cloudChk" ${syncOn() || !S.ytClient && S.cloud !== false ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 桌機手機自動同步（分類、影片、看過紀錄）</label>
     </div>
+    <p style="margin-top:6px">裝置同步：${esc(S.cLast ? fmtTime(S.cLast) : '還沒同步過')}。資料存在你自己雲端硬碟的 App 專用隱藏空間，不會出現在檔案清單，也不佔你的資料夾。本機資料夾的影片只在各自裝置。</p>
     <div class="row"><button class="btn pri wide" id="ytGo">${ytTok() ? '立即同步' : '登入並同步'}</button><button class="btn wide" id="ytHelp">設定教學</button></div>
     <p style="margin-top:8px">上次同步：${esc(last)}</p>
     ${pls.length ? `<h3>要同步的播放清單</h3><div class="menu">${pls.map(p => `<label><input type="checkbox" data-pl="${esc(p.id)}" ${off.includes(p.id) ? '' : 'checked'} style="width:20px;height:20px;accent-color:var(--acc)"> ${esc(p.title)}${p.n ? `<small style="color:var(--sub)">（${p.n}）</small>` : ''}</label>`).join('')}</div>` : ''}
@@ -841,6 +846,7 @@ function ytSheet() {
   $('#ytAutoChk').onchange = e => { S.ytAuto = e.target.checked; save(); };
   $('#ytOnChk').onchange = e => { S.ytOn = e.target.checked; save(); };
   $('#ytLikedChk').onchange = e => { S.ytLiked = e.target.checked; save(); };
+  $('#cloudChk').onchange = e => { S.cloud = e.target.checked; save(true); if (S.cloud && S.ytClient) { if (tokAll()) cloudSync(true); else ytAuth(false, 'cloud'); } };
   $('#sheet').onchange = e => {
     const id = e.target.dataset?.pl; if (!id) return;
     S.ytOff = (S.ytOff || []).filter(x => x !== id); if (!e.target.checked) S.ytOff.push(id); save();
@@ -853,7 +859,7 @@ function ytSheet() {
       keep();
       if (!/\.apps\.googleusercontent\.com$/.test(S.ytClient)) { toast('請先貼上用戶端 ID（結尾是 .apps.googleusercontent.com）'); return; }
       S.ytOn = true; save();
-      if (ytTok(needDrive())) { closeSheet(); ytSync(true); } else ytAuth(false, 'ytsync');
+      if (tokAll()) { closeSheet(); cloudSync(false).then(() => ytSync(true)); } else ytAuth(false, 'ytsync');
     }
   };
 }
@@ -977,6 +983,119 @@ async function moveLocalTo(v, catId) {
     toast('搬移檔案失敗：' + (e.message === 'perm' ? '需要允許存取資料夾' : e.message || e.name));
   }
 }
+
+// ---------- 桌機手機同步（存在使用者雲端硬碟的 appDataFolder，三方合併） ----------
+const APP_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const BASE = 'ytmenu.base';
+const SYNC_FILE = 'ytmenu-sync.json';
+const syncOn = () => !!S.ytClient && S.cloud !== false;
+function tokScopes() { try { const t = JSON.parse(localStorage.getItem(TOK)); if (t && t.exp > Date.now() + 60000) return t; } catch (e) {} return null; }
+function tokAll() {
+  const t = tokScopes(); if (!t) return null;
+  const sc = t.scope || '';
+  if (needDrive() && !sc.includes(DRIVE_SCOPE)) return null;
+  if (syncOn() && !sc.includes(APP_SCOPE) && !sc.split(' ').includes(DRIVE_SCOPE)) return null;
+  return t.t;
+}
+const appTok = () => { const t = tokScopes(); return t && /drive\.appdata|auth\/drive(\s|$)/.test(t.scope || '') ? t.t : null; };
+// 只同步「資料」，不含畫面狀態與本機資料夾影片
+function pick(st) {
+  return { cats: st.cats || [], vids: (st.vids || []).filter(v => v.kind !== 'f'), gdirs: st.gdirs || [], ytMap: st.ytMap || {}, ytOff: st.ytOff || [], ytLiked: !!st.ytLiked, readImg: st.readImg !== false };
+}
+const stable = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().reduce((a, x) => (a[x] = v[x], a), {}) : v);
+function merge3(b, l, r, key) { // 以 id 合併陣列：只有一邊改就用那邊，兩邊都改以本機為準，一邊刪一邊改則保留
+  const bm = new Map(b.map(x => [key(x), x])), lm = new Map(l.map(x => [key(x), x])), rm = new Map(r.map(x => [key(x), x]));
+  const ids = [...new Set([...r.map(key), ...l.map(key)])];
+  const out = [];
+  for (const id of ids) {
+    const B = bm.get(id), L = lm.get(id), R = rm.get(id);
+    const sB = B && stable(B), sL = L && stable(L), sR = R && stable(R);
+    let v;
+    if (sL === sB) v = R;            // 本機沒改 → 用雲端（含刪除）
+    else if (sR === sB) v = L;       // 雲端沒改 → 用本機
+    else v = L || R;                 // 兩邊都改 → 本機優先；刪 vs 改 → 保留改的
+    if (v) out.push(v);
+  }
+  return out;
+}
+function mergeVal(b, l, r) { return stable(l) === stable(b) ? r : l; }
+function mergeAll(base, loc, rem) {
+  // 兩台各自建了同名分類（例如 YouTube 同步）→ 統一用雲端的 id
+  const bIds = new Set(base.cats.map(c => c.id));
+  for (const c of loc.cats) {
+    if (bIds.has(c.id) || rem.cats.some(x => x.id === c.id)) continue;
+    const twin = rem.cats.find(x => x.name === c.name); if (!twin) continue;
+    const old = c.id; c.id = twin.id;
+    for (const v of S.vids) if (v.cat === old) v.cat = twin.id;
+    for (const v of loc.vids) if (v.cat === old) v.cat = twin.id;
+    for (const k in loc.ytMap) if (loc.ytMap[k] === old) loc.ytMap[k] = twin.id;
+    if (S.cur === old) S.cur = twin.id; if (S.lastCat === old) S.lastCat = twin.id;
+  }
+  const ytMap = {};
+  for (const k of new Set([...Object.keys(rem.ytMap), ...Object.keys(loc.ytMap)])) { const v = mergeVal(base.ytMap[k], loc.ytMap[k], rem.ytMap[k]); if (v) ytMap[k] = v; }
+  return {
+    cats: merge3(base.cats, loc.cats, rem.cats, c => c.id),
+    vids: merge3(base.vids, loc.vids, rem.vids, v => v.id),
+    gdirs: merge3(base.gdirs, loc.gdirs, rem.gdirs, g => g.id),
+    ytMap, ytOff: mergeVal(base.ytOff, loc.ytOff, rem.ytOff), ytLiked: mergeVal(base.ytLiked, loc.ytLiked, rem.ytLiked), readImg: mergeVal(base.readImg, loc.readImg, rem.readImg),
+  };
+}
+async function cApi(method, url, body, type) {
+  const tok = appTok(); if (!tok) throw new Error('auth');
+  const r = await fetch(url, { method, headers: { Authorization: 'Bearer ' + tok, ...(type ? { 'Content-Type': type } : {}) }, body });
+  if (r.status === 401) { localStorage.removeItem(TOK); throw new Error('auth'); }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error?.message || 'HTTP ' + r.status); }
+  return r.json().catch(() => ({}));
+}
+let cloudBusy = false, cloudAgain = false, cloudTimer = 0;
+function cloudLater() {
+  if (!syncOn() || !appTok()) return;
+  clearTimeout(cloudTimer); cloudTimer = setTimeout(() => cloudSync(false), 4000);
+}
+async function cloudSync(manual) {
+  if (!syncOn()) return;
+  if (!appTok()) { if (manual) ytAuth(false, 'cloud'); return; }
+  if (cloudBusy) { cloudAgain = true; return; }
+  cloudBusy = true; clearTimeout(cloudTimer);
+  try {
+    const D = 'https://www.googleapis.com/drive/v3/files', U = 'https://www.googleapis.com/upload/drive/v3/files';
+    const list = await cApi('GET', D + '?' + new URLSearchParams({ spaces: 'appDataFolder', q: `name='${SYNC_FILE}' and trashed=false`, fields: 'files(id,modifiedTime)', pageSize: 10 }));
+    const f = (list.files || [])[0];
+    let rem = null;
+    if (f) { const j = await cApi('GET', D + '/' + f.id + '?alt=media'); rem = j && j.data ? Object.assign(pick({}), j.data) : null; }
+    let base = pick({}); try { const b = JSON.parse(localStorage.getItem(BASE)); if (b) base = Object.assign(pick({}), b); } catch (e) {}
+    const loc = JSON.parse(JSON.stringify(pick(S)));
+    const merged = rem ? mergeAll(base, loc, rem) : loc;
+    const before = stable(pick(S));
+    // 寫回本機（保留本機資料夾的影片）
+    const locals = S.vids.filter(v => v.kind === 'f');
+    Object.assign(S, { cats: merged.cats, gdirs: merged.gdirs, ytMap: merged.ytMap, ytOff: merged.ytOff, ytLiked: merged.ytLiked, readImg: merged.readImg });
+    S.vids = [...merged.vids, ...locals];
+    if (S.cur !== 'all' && S.cur !== 'none' && !S.cats.some(c => c.id === S.cur)) S.cur = 'all';
+    const changed = stable(pick(S)) !== before;
+    if (!rem || stable(merged) !== stable(rem)) {
+      const body = JSON.stringify({ app: 'yt-menu', v: 1, at: Date.now(), data: merged });
+      if (f) await cApi('PATCH', U + '/' + f.id + '?uploadType=media', body, 'application/json');
+      else {
+        const bd = 'ytm' + uid();
+        const mp = `--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: SYNC_FILE, parents: ['appDataFolder'] })}\r\n--${bd}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${bd}--`;
+        await cApi('POST', U + '?uploadType=multipart', mp, 'multipart/related; boundary=' + bd);
+      }
+    }
+    localStorage.setItem(BASE, JSON.stringify(merged));
+    S.cLast = Date.now(); save(true);
+    if (changed) { render(); fetchTitles(); }
+    if (manual) toast(changed ? '已和其他裝置同步' : '裝置同步完成，沒有新變更');
+    else if (changed && rem) toast('已載入其他裝置的變更');
+  } catch (e) {
+    if (e.message === 'auth') { if (manual) ytAuth(false, 'cloud'); }
+    else if (manual) toast('裝置同步失敗：' + e.message);
+  } finally {
+    cloudBusy = false;
+    if (cloudAgain) { cloudAgain = false; cloudLater(); }
+  }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && syncOn() && appTok() && Date.now() - (S.cLast || 0) > 60000) cloudSync(false); });
 
 // ---------- Google 雲端硬碟資料夾（Drive API v3，手機電腦都能用） ----------
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
@@ -1264,7 +1383,7 @@ $('#home').addEventListener('click', e => {
   if (t) return openCat(t.dataset.openCat, t.dataset.src);
   const b = e.target.closest('[data-hact]'); if (!b) return;
   const a = b.dataset.hact;
-  if (a === 'ytnow') { if (ytTok(needDrive())) ytSync(true); else ytAuth(false, 'ytsync'); }
+  if (a === 'ytnow') { if (tokAll()) { cloudSync(false); ytSync(true); } else ytAuth(false, 'ytsync'); }
   if (a === 'ytset') ytSheet();
   if (a === 'dirs') foldersSheet();
   if (a === 'addlocal') FS ? addDir() : toast('這個瀏覽器不支援本機資料夾，請用 Chrome 或 Edge');
