@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.2';
+const VERSION = '1.9.3';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1430,7 +1430,8 @@ function renderHome() {
   const vis = v => !(S.hideWatched && v.seen);
   const catOf = v => v.cat && S.cats.some(c => c.id === v.cat) ? v.cat : 'none';
   const used = new Set(base.map(catOf));
-  const empty = S.cats.filter(c => !used.has(c.id));
+  const roots = new Set([...dirs.map(d => d.cat), ...(S.gdirs || []).map(g => g.cat)]);
+  const empty = S.cats.filter(c => !used.has(c.id) && !roots.has(c.id)); // 根資料夾本身（A～Y）沒有直接放檔案就不顯示
   // 還沒有影片的分類：有本機資料夾就放本機區（新分類會在資料夾裡建同名子資料夾），否則放雲端區，都沒有才放「其他分類」
   const emptyIn = dirs.length ? 'local' : (S.gdirs || []).length ? 'drive' : '';
   let html = '';
