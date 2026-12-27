@@ -129,3 +129,35 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
   .sbar{justify-content:flex-end}
   .sbar .pri{flex:none;max-width:60%}
 }
+
+/* 首頁：來源分區＋分類格子 */
+.home{max-width:1240px;margin:0 auto;padding:12px 16px 24px;display:grid;gap:16px}
+.hsec{background:var(--card);border-radius:16px;padding:12px 14px 14px}
+.hhead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-bottom:10px}
+.hhead h2{margin:0;font-size:18px;display:flex;align-items:baseline;gap:8px}
+.hhead h2 small{font-size:13px;color:var(--sub);font-weight:400}
+.hhead span{flex:1;font-size:13px;color:var(--sub);min-width:12em}
+.hhead .btn{min-height:36px;padding:0 12px;font-size:14px;background:var(--bg)}
+.tiles{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.tile{display:flex;flex-direction:column;align-items:stretch;text-align:left;border:0;background:var(--bg);border-radius:12px;padding:0 0 10px;overflow:hidden;min-height:44px}
+.tcover{display:block;aspect-ratio:16/9;background:var(--line);overflow:hidden}
+.tcover img{width:100%;height:100%;object-fit:cover;display:block}
+.tname{padding:8px 10px 0;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tcnt{padding:2px 10px 0;font-size:12.5px;color:var(--sub)}
+.tile:active{transform:scale(.98)}
+.lhead{display:flex;align-items:center;gap:6px;padding:8px 12px 0;max-width:1240px;margin:0 auto}
+.lhead h2{margin:0;font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lhead span{color:var(--sub);font-size:14px;white-space:nowrap}
+.lhead .icon{flex:none}
+.viewer{position:relative;background:#000;border-radius:10px;display:grid;place-items:center;min-height:240px;touch-action:pan-y}
+.viewer img{max-width:100%;max-height:72vh;display:block;object-fit:contain}
+.vnav{position:absolute;top:50%;transform:translateY(-50%);width:48px;height:48px;border-radius:50%;border:0;background:rgb(0 0 0/.45);color:#fff;display:grid;place-items:center}
+.vnav.prev{left:8px}.vnav.next{right:8px}
+@media(min-width:700px){.tiles{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}}
+@media(min-width:900px){.home{padding:20px 24px}.hsec{padding:16px 18px 18px}.tile:hover{outline:2px solid var(--acc)}}
+.hgrid{display:grid;gap:16px;align-items:start}
+@media(min-width:1000px){
+  .hgrid{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+  .hgrid .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .hgrid .hhead span{min-width:0}
+}

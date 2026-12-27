@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.6.1';
+const VERSION = '1.7.0';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -130,7 +130,7 @@ addEventListener('online', () => { S.vids.forEach(v => delete v.tries); fetchTit
 
 // ---------- 畫面 ----------
 function shown(v) {
-  if (v.hidden || (S.hideWatched && v.seen)) return false;
+  if (v.hidden || (S.hideWatched && v.seen) || (v.img && S.readImg === false)) return false;
   if (S.src === 'yt' && (v.kind === 'f' || v.kind === 'b' || v.kind === 'g')) return false;
   if (S.src === 'drive' && v.kind !== 'g') return false;
   if (S.src === 'bili' && v.kind !== 'b') return false;
@@ -142,7 +142,8 @@ function counts() {
   for (const v of S.vids) { if (!shown(v)) continue; c.all++; const k = v.cat && S.cats.some(x => x.id === v.cat) ? v.cat : 'none'; c[k] = (c[k] || 0) + 1; }
   return c;
 }
-function renderCats() {
+function renderCats() { if (S.home !== false) renderHome(); }
+function renderCatsOld() {
   const c = counts();
   const hasNone = S.vids.some(v => !v.hidden && (!v.cat || !S.cats.some(x => x.id === v.cat)));
   if (S.cur !== 'all' && S.cur !== 'none' && !S.cats.some(x => x.id === S.cur)) S.cur = 'all';
@@ -182,7 +183,7 @@ function localHtml(v) {
   const sub = [v.dur ? fmtDur(v.dur) : '', fmtSize(v.size), folder, S.cur === 'all' && catName(v.cat) !== folder ? catName(v.cat) : ''].filter(Boolean).map(esc).join(' · ');
   return `<div class="item${v.seen ? ' seen' : ''}" data-id="${esc(v.id)}">
   <a href="#" data-play="${esc(v.id)}">
-    <div class="th"><img loading="lazy" alt="" src="${esc(localThumb(v))}"><span class="tag">本機</span></div>
+    <div class="th"><img loading="lazy" alt="" src="${esc(localThumb(v))}"><span class="tag">${v.img ? '圖片' : '本機'}</span></div>
     <div class="meta"><div class="t">${esc(v.title)}</div><div class="s">${v.seen ? '<span class="seenbadge">看過</span> · ' : ''}${sub}</div></div>
   </a>
   <button class="more" data-more="${esc(v.id)}" aria-label="更多"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/></svg></button>
@@ -202,14 +203,22 @@ function itemHtml(v) {
 </div>`;
 }
 function render() {
-  renderCats();
+  const q = $('#q').value.trim();
+  const home = S.home !== false && !q;
+  $('#home').hidden = !home; $('#listHead').hidden = home; $('.bar').hidden = home; $('#list').hidden = home;
+  $('#cats').hidden = true;
+  renderAuthBar();
+  if (home) { renderHome(); $('#empty').hidden = true; return; }
+  if (q) { S.cur = 'all'; S.src = 'all'; }
   const list = visible();
   $('#list').innerHTML = list.map(itemHtml).join('');
-  $('#count').textContent = `${list.length} 部影片`;
+  $('#lTitle').textContent = q ? `搜尋「${q}」` : (S.cur === 'all' ? '全部' : S.cur === 'none' ? '未分類' : catName(S.cur));
+  $('#lSub').textContent = q ? '' : srcName(S.src);
+  const nImg = list.filter(v => v.img).length;
+  $('#count').textContent = nImg ? `${list.length - nImg} 部影片・${nImg} 張圖片` : `${list.length} 部影片`;
   $('#hideWatched').checked = S.hideWatched;
   $('#sort').value = S.sort;
   $('#src').value = S.src;
-  renderAuthBar();
   const e = $('#empty');
   if (!S.vids.length) {
     e.innerHTML = `<strong>還沒有影片</strong>在 YouTube App 按「分享」，選「影片選單」就能加進來。<br>也可以按右下角＋貼上連結，或到選單「匯入 Google Takeout」把現有播放清單整批搬過來。`;
@@ -247,7 +256,7 @@ const catPick = (sel, extraNone) => `<div class="pick">${S.cats.map(c =>
 function addSheet(prefill) {
   const ids = parseIds(prefill || '');
   const shared = ids.size > 0;
-  let sel = S.cur !== 'all' && S.cur !== 'none' ? S.cur : (S.lastCat && S.cats.some(c => c.id === S.lastCat) ? S.lastCat : null);
+  let sel = S.home === false && S.cur !== 'all' && S.cur !== 'none' ? S.cur : (S.lastCat && S.cats.some(c => c.id === S.lastCat) ? S.lastCat : null);
   const first = [...ids.keys()][0];
   openSheet(`<h2>${shared ? '加入這部影片' : '加入影片'}</h2>
     ${shared && ids.size === 1 ? `<div class="vhead"><div class="th"><img alt="" src="${esc(thumb(first))}"></div><div class="t" id="shTitle">${esc(S.vids.find(v => v.id === first)?.title || titleHints.get(first) || '')}</div></div>` : ''}
@@ -364,6 +373,7 @@ function menuSheet() {
       ${FS ? '<button data-act="addDir">＋ 加入本機影片資料夾</button>' : '<button disabled style="opacity:.5">本機資料夾（請用 Chrome 或 Edge）</button>'}
       <button data-act="gpick">＋ 加入 Google 雲端硬碟資料夾</button>
       <button data-act="dirs">管理資料夾（重新掃描、移除）</button>
+      <label><input type="checkbox" id="optImg" ${S.readImg !== false ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--acc)"> 資料夾也讀取圖片檔</label>
     </div></section>
     <section><h3>YouTube</h3><div class="menu">
       <button data-act="ytsync">Google 登入與自動同步${S.ytClient ? '（已設定）' : ''}</button>
@@ -379,6 +389,7 @@ function menuSheet() {
   </div>`);
   $('#optApp').onchange = e => { S.useApp = e.target.checked; save(); render(); };
   $('#optSeen').onchange = e => { S.autoSeen = e.target.checked; save(); };
+  $('#optImg').onchange = e => { S.readImg = e.target.checked; save(); render(); if (S.readImg) { dirs.filter(d => d.ok).forEach(d => scanDir(d)); if (needDrive() && ytTok(true)) driveScanAll(false); } };
   $('#fTakeout').onchange = e => importFiles([...e.target.files]);
   $('#fBackup').onchange = e => importFiles([...e.target.files], true);
   $('#sheet').onclick = e => {
@@ -450,6 +461,7 @@ function exportBackup() {
 // ---------- 本機影片（File System Access API：電腦 Chrome/Edge、Android Chrome 132+） ----------
 const FS = 'showDirectoryPicker' in window;
 const VIDEO_RX = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|3gp|ts|mts|m2ts|mpg|mpeg)$/i;
+const IMG_RX = /\.(jpe?g|png|gif|webp|bmp|avif)$/i;
 let dirs = [];            // [{id, name, handle, cat, ok}]
 const thumbMem = new Map();
 const PH = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><rect width="160" height="90" fill="#3a3836"/><path d="M68 30v30l26-15z" fill="#bbb"/></svg>');
@@ -516,7 +528,7 @@ async function* walk(h, pre, depth) {
   for await (const [name, e] of h.entries()) {
     if (name.startsWith('.')) continue;
     if (e.kind === 'directory') { if (depth < 6) yield* walk(e, pre + name + '/', depth + 1); }
-    else if (VIDEO_RX.test(name)) yield [pre + name, e];
+    else if (VIDEO_RX.test(name) || (S.readImg !== false && IMG_RX.test(name))) yield [pre + name, e];
   }
 }
 async function scanDir(d, report) {
@@ -531,7 +543,7 @@ async function scanDir(d, report) {
         if (!S.cats.some(c => c.id === d.cat)) { d.cat = catByName(d.name).id; saveDir(d); }
         const sub = path.includes('/') ? path.split('/')[0] : '';
         const vc = sub ? (S.cats.find(c => safeName(c.name) === sub) || catByName(sub)).id : d.cat;
-        v = { id, kind: 'f', dir: d.id, path, title: f.name.replace(/\.[^.]+$/, ''), cat: vc, added: now - added, seen: false };
+        v = { id, kind: 'f', dir: d.id, path, title: f.name.replace(/\.[^.]+$/, ''), cat: vc, added: now - added, seen: false, ...(IMG_RX.test(f.name) ? { img: true } : {}) };
         S.vids.push(v); added++;
       }
       v.size = f.size; v.mtime = f.lastModified;
@@ -560,7 +572,7 @@ async function thumbQueue() {
       const v = S.vids.find(x => x.kind === 'f' && !x.noThumb && !thumbMem.has(tkey(x)) && dirs.find(d => d.id === x.dir)?.ok);
       if (!v) break;
       const f = await localFile(v).catch(() => null);
-      const r = f ? await grabFrame(f) : null;
+      const r = f ? await (v.img ? grabImage(f) : grabFrame(f)) : null;
       if (r) {
         thumbMem.set(tkey(v), r.url); v.dur = r.dur;
         idbDo('thumbs', 'readwrite', s => s.put(r.url, tkey(v))).catch(() => {});
@@ -603,6 +615,7 @@ async function localFile(v) { return (await localHandle(v)).fh.getFile(); }
 
 async function playLocal(id) {
   const v = S.vids.find(x => x.id === id); if (!v) return;
+  if (v.img) return imageViewer(id);
   let f;
   try { f = await localFile(v); } catch (e) { toast(e.message === 'perm' ? '需要允許讀取資料夾' : '找不到這個檔案，可能已被移動或刪除'); return; }
   const url = URL.createObjectURL(f);
@@ -1043,7 +1056,8 @@ async function driveScan(gd, report) {
       const files = await dList(`'${qEsc(fid)}' in parents and trashed=false`, fields);
       for (const f of files) {
         if (f.mimeType === FOLDER) { if (depth === 0) gd.subs[f.name] = f.id; if (depth < 6) queue.push([f.id, pre + f.name + '/', depth + 1]); continue; }
-        if (!/^video\//.test(f.mimeType || '')) continue;
+        const isImg = /^image\//.test(f.mimeType || '');
+        if (!/^video\//.test(f.mimeType || '') && !(isImg && S.readImg !== false)) continue;
         const id = 'g:' + f.id; seen.add(id);
         const path = pre + f.name;
         let v = S.vids.find(x => x.id === id);
@@ -1051,7 +1065,7 @@ async function driveScan(gd, report) {
           if (!S.cats.some(c => c.id === gd.cat)) gd.cat = catByName(gd.name).id;
           const sub = pre ? pre.split('/')[0] : '';
           const cat = sub ? (S.cats.find(c => safeName(c.name) === sub || c.name === sub) || catByName(sub)).id : gd.cat;
-          v = { id, kind: 'g', fid: f.id, gdir: gd.id, title: f.name.replace(/\.[^.]+$/, ''), cat, added: now - added, seen: false };
+          v = { id, kind: 'g', fid: f.id, gdir: gd.id, title: f.name.replace(/\.[^.]+$/, ''), cat, added: now - added, seen: false, ...(isImg ? { img: true } : {}) };
           S.vids.push(v); added++;
         }
         Object.assign(v, { path, parent: (f.parents || [])[0], size: +f.size || 0, pic: f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, '=s320') : '', dur: (+f.videoMediaMetadata?.durationMillis || 0) / 1000 });
@@ -1174,8 +1188,8 @@ function driveHtml(v) {
   const folder = [gd?.name || '', ...(v.path || '').split('/').slice(0, -1)].join('/');
   const sub = [v.dur ? fmtDur(v.dur) : '', fmtSize(v.size), folder, S.cur === 'all' && catName(v.cat) !== folder ? catName(v.cat) : ''].filter(Boolean).map(esc).join(' · ');
   return `<div class="item${v.seen ? ' seen' : ''}" data-id="${esc(v.id)}">
-  <a href="${esc(openUrl(v))}" data-open="${esc(v.id)}" rel="noopener" target="_blank">
-    <div class="th"><img loading="lazy" alt="" src="${esc(v.pic || PH)}"><span class="tag">雲端</span></div>
+  <a href="${v.img ? '#' : esc(openUrl(v))}" ${v.img ? `data-play="${esc(v.id)}"` : `data-open="${esc(v.id)}" target="_blank"`} rel="noopener">
+    <div class="th"><img loading="lazy" alt="" src="${esc(v.pic || PH)}"><span class="tag">${v.img ? '雲端圖片' : '雲端'}</span></div>
     <div class="meta"><div class="t">${esc(v.title)}</div><div class="s">${v.seen ? '<span class="seenbadge">看過</span> · ' : ''}${sub}</div></div>
   </a>
   <button class="more" data-more="${esc(v.id)}" aria-label="更多"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/></svg></button>
@@ -1183,6 +1197,129 @@ function driveHtml(v) {
 }
 // 縮圖載入失敗（雲端縮圖連結會過期）→ 換成預設圖
 addEventListener('error', e => { const t = e.target; if (t.tagName === 'IMG' && !t.dataset.fb) { t.dataset.fb = '1'; t.src = PH; } }, true);
+
+// ---------- 首頁：依來源分區的分類格子 ----------
+const SOURCES = [ // 依重要性排序（電腦版由左至右、手機版由上到下）
+  { k: 'local', name: '本機資料夾', test: v => v.kind === 'f' },
+  { k: 'drive', name: '雲端硬碟', test: v => v.kind === 'g' },
+  { k: 'yt', name: 'YouTube', test: v => v.kind === 'v' || v.kind === 's' },
+  { k: 'bili', name: 'B 站', test: v => v.kind === 'b' },
+];
+const srcName = k => SOURCES.find(s => s.k === k)?.name || '全部來源';
+function thumbOf(v) {
+  if (v.kind === 'f') return localThumb(v);
+  if (v.kind === 'g' || v.kind === 'b') return v.pic || PH;
+  return `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`;
+}
+const fmtTime = t => t ? new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+function srcStatus(k) {
+  if (k === 'yt') return S.ytClient && ytOn()
+    ? [`自動同步${S.ytLast ? '・' + fmtTime(S.ytLast) : '・還沒同步過'}`, '同步', 'ytnow']
+    : ['未設定自動同步', '設定', 'ytset'];
+  if (k === 'local') return dirs.length ? [`${dirs.length} 個資料夾`, '管理', 'dirs'] : ['還沒加入資料夾', '＋ 加入', 'addlocal'];
+  if (k === 'drive') return (S.gdirs || []).length ? [`${S.gdirs.length} 個資料夾${S.gLast ? '・' + fmtTime(S.gLast) : ''}`, '管理', 'dirs'] : ['還沒加入資料夾', '＋ 加入', 'adddrive'];
+  return ['用分享或貼上連結加入', '', ''];
+}
+function tileHtml(src, catId, name, items) {
+  const imgs = items.filter(v => v.img).length, vids = items.length - imgs;
+  const cover = [...items].sort((a, b) => b.added - a.added)[0];
+  const cnt = [vids ? `${vids} 部影片` : '', imgs ? `${imgs} 張圖片` : ''].filter(Boolean).join('・') || '空的';
+  return `<button class="tile" data-open-cat="${esc(catId)}" data-src="${esc(src)}">
+    <span class="tcover">${cover ? `<img loading="lazy" alt="" src="${esc(thumbOf(cover))}">` : ''}</span>
+    <span class="tname">${esc(name)}</span><span class="tcnt">${esc(cnt)}</span></button>`;
+}
+function renderHome() {
+  const base = S.vids.filter(v => !v.hidden && !(S.hideWatched && v.seen) && !(v.img && S.readImg === false));
+  const catOf = v => v.cat && S.cats.some(c => c.id === v.cat) ? v.cat : 'none';
+  let html = '';
+  for (const s of SOURCES) {
+    const items = base.filter(s.test);
+    const show = items.length || s.k !== 'bili' || false;
+    if (!show) continue;
+    const by = new Map(); items.forEach(v => { const c = catOf(v); if (!by.has(c)) by.set(c, []); by.get(c).push(v); });
+    const tiles = [tileHtml(s.k, 'all', '全部', items),
+      ...S.cats.filter(c => by.has(c.id)).map(c => tileHtml(s.k, c.id, c.name, by.get(c.id))),
+      ...(by.has('none') ? [tileHtml(s.k, 'none', '未分類', by.get('none'))] : [])];
+    const [st, btn, act] = srcStatus(s.k);
+    html += `<section class="hsec src"><div class="hhead"><h2>${esc(s.name)}<small>${items.length}</small></h2><span>${esc(st)}</span>${btn ? `<button class="btn" data-hact="${act}">${esc(btn)}</button>` : ''}</div>
+      <div class="tiles">${tiles.join('')}</div></section>`;
+  }
+  html = `<div class="hgrid">${html}</div>`;
+  const used = new Set(base.map(catOf));
+  const empty = S.cats.filter(c => !used.has(c.id));
+  html += `<section class="hsec"><div class="hhead"><h2>其他分類</h2><span>${empty.length ? '還沒有影片的分類' : ''}</span><button class="btn" data-hact="newcat">＋ 新分類</button><button class="btn" data-hact="cats">管理分類</button></div>
+    ${empty.length ? `<div class="pick">${empty.map(c => `<button class="chip" data-open-cat="${esc(c.id)}" data-src="all">${esc(c.name)}</button>`).join('')}</div>` : ''}</section>`;
+  if (!S.vids.length) html = `<div class="empty"><strong>還沒有影片</strong>在 YouTube 或 B 站 App 按「分享」選「影片選單」，或按右上角資料夾圖示加入本機／雲端資料夾，也可以按右下角＋貼上連結。</div>` + html;
+  $('#home').innerHTML = html;
+}
+function openCat(catId, src) {
+  S.cur = catId; S.src = src; S.home = false; save();
+  if (location.hash !== '#list') history.pushState({ list: 1 }, '', '#list');
+  render(); scrollTo({ top: 0 });
+}
+function goHome() { S.home = true; $('#q').value = ''; $('#searchBar').hidden = true; save(); render(); }
+addEventListener('popstate', () => { if (location.hash !== '#list' && !S.home) goHome(); });
+$('#home').addEventListener('click', e => {
+  const t = e.target.closest('[data-open-cat]');
+  if (t) return openCat(t.dataset.openCat, t.dataset.src);
+  const b = e.target.closest('[data-hact]'); if (!b) return;
+  const a = b.dataset.hact;
+  if (a === 'ytnow') { if (ytTok(needDrive())) ytSync(true); else ytAuth(false, 'ytsync'); }
+  if (a === 'ytset') ytSheet();
+  if (a === 'dirs') foldersSheet();
+  if (a === 'addlocal') FS ? addDir() : toast('這個瀏覽器不支援本機資料夾，請用 Chrome 或 Edge');
+  if (a === 'adddrive') drivePicker();
+  if (a === 'cats') catsSheet();
+  if (a === 'newcat') { catsSheet(); $('#mcNew').click(); }
+});
+$('#btnBack').onclick = () => { if (location.hash === '#list') history.back(); else goHome(); };
+
+// ---------- 看圖（本機與雲端圖片） ----------
+let viewUrl = null;
+async function imageViewer(id) {
+  const list = visible().filter(v => v.img);
+  let i = Math.max(0, list.findIndex(v => v.id === id));
+  $('#sheet').classList.add('wide');
+  openSheet(`<div class="viewer"><img id="vImg" alt=""><button class="vnav prev" id="vPrev" aria-label="上一張"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><button class="vnav next" id="vNext" aria-label="下一張"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+    <h2 id="vTitle" style="margin-top:12px"></h2><p id="vSub"></p>
+    <div class="row"><button class="btn" id="vMore">分類／刪除…</button><a class="btn" id="vOpen" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;text-decoration:none" hidden>用雲端硬碟開啟</a><button class="btn wide" data-close>關閉</button></div>`);
+  const show = async () => {
+    const v = list[i]; if (!v) return;
+    if (viewUrl) { URL.revokeObjectURL(viewUrl); viewUrl = null; }
+    $('#vTitle').textContent = v.title; $('#vSub').textContent = `${i + 1} / ${list.length}・${fmtSize(v.size)}`;
+    $('#vPrev').hidden = i === 0; $('#vNext').hidden = i === list.length - 1;
+    $('#vOpen').hidden = v.kind !== 'g'; if (v.kind === 'g') $('#vOpen').href = watchUrl(v);
+    const img = $('#vImg'); delete img.dataset.fb;
+    if (v.kind === 'g') img.src = (v.pic || PH).replace(/=s\d+$/, '=s2000');
+    else { try { viewUrl = URL.createObjectURL(await localFile(v)); img.src = viewUrl; } catch (e) { img.src = PH; toast('讀不到這張圖片'); } }
+    if (S.autoSeen && !v.seen) { v.seen = true; save(); }
+  };
+  const go = d => { const n = i + d; if (n >= 0 && n < list.length) { i = n; show(); } };
+  const key = e => { if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1); };
+  addEventListener('keydown', key);
+  let x0 = null; const vw = $('.viewer');
+  vw.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
+  vw.addEventListener('touchend', e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); x0 = null; });
+  onClose = () => { removeEventListener('keydown', key); if (viewUrl) { URL.revokeObjectURL(viewUrl); viewUrl = null; } render(); };
+  $('#sheet').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if ('close' in b.dataset) return closeSheet();
+    if (b.id === 'vPrev') go(-1);
+    if (b.id === 'vNext') go(1);
+    if (b.id === 'vMore') { const v = list[i]; closeSheet(); videoSheet(v.id); }
+  };
+  show();
+}
+async function grabImage(file) {
+  try {
+    const bm = await createImageBitmap(file);
+    const c = document.createElement('canvas'); c.width = 320; c.height = 180;
+    const g = c.getContext('2d'); const k = Math.max(320 / bm.width, 180 / bm.height);
+    g.drawImage(bm, (320 - bm.width * k) / 2, (180 - bm.height * k) / 2, bm.width * k, bm.height * k);
+    bm.close?.();
+    return { url: c.toDataURL('image/jpeg', 0.7), dur: 0 };
+  } catch (e) { return null; }
+}
 
 // ---------- 事件 ----------
 let pressT, pressed = false;
@@ -1220,6 +1357,7 @@ $('#sort').onchange = e => { S.sort = e.target.value; save(); render(); };
 $('#src').onchange = e => { S.src = e.target.value; save(); render(); };
 
 // ---------- 啟動 ----------
+S.home = true; if (location.hash === '#list') history.replaceState(null, '', location.pathname + location.search);
 render();
 fetchTitles();
 initLocal();

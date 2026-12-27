@@ -31,11 +31,16 @@
 <div id="searchBar" class="search" hidden>
   <input id="q" type="search" placeholder="搜尋標題或頻道" autocomplete="off">
 </div>
-<nav id="cats" class="cats" aria-label="分類"></nav>
+<main id="home" class="home"></main>
+<div id="listHead" class="lhead" hidden>
+  <button id="btnBack" class="icon" aria-label="回到分類"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+  <h2 id="lTitle"></h2><span id="lSub"></span>
+</div>
+<nav id="cats" class="cats" aria-label="分類" hidden></nav>
 <div class="bar">
   <span id="count"></span>
   <label class="tog"><input id="hideWatched" type="checkbox"> 隱藏看過的</label>
-  <select id="src" aria-label="來源">
+  <select id="src" aria-label="來源" hidden>
     <option value="all">全部來源</option>
     <option value="yt">YouTube</option>
     <option value="bili">B 站</option>
