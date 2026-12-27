@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.4';
+const VERSION = '1.9.5';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -498,7 +498,7 @@ async function idbDo(store, mode, fn) {
     t.oncomplete = () => res(r?.result); t.onerror = () => rej(t.error);
   });
 }
-const saveDir = d => idbDo('dirs', 'readwrite', s => s.put({ id: d.id, name: d.name, handle: d.handle, cat: d.cat }));
+const saveDir = d => idbDo('dirs', 'readwrite', s => s.put({ id: d.id, name: d.name, handle: d.handle, cat: d.cat, link: d.link }));
 
 async function initLocal() {
   if (!FS) return;
@@ -699,24 +699,29 @@ function dirsSheet() { foldersSheet(); }
 // 資料夾總管：本機與雲端硬碟資料夾放在同一頁
 function foldersSheet(openSub) {
   const gd = S.gdirs || [];
-  const row = (attr, id, name, n, note) => `<div class="frow" ${attr}="${esc(id)}"><div><b>${esc(name)}</b><small>${n ? n + ' 個檔案' : '空的'}${note}</small></div>
-      <button class="btn" data-rescan="1">重新掃描</button><button class="btn dang" data-rm="1">移除</button></div>`;
-  // 兩層：有檔案的放上面；空的（只用來連結分類、建同名子資料夾）收在下面，預設收合，避免誤刪
-  const layers = (list, attr, cnt, note, open) => {
-    const rows = list.map(x => [x, cnt(x)]);
-    const full = rows.filter(([x, n]) => n || note(x)), emp = rows.filter(([x, n]) => !n && !note(x));
-    return full.map(([x, n]) => row(attr, x.id, x.name, n, note(x))).join('')
-      + (emp.length ? `<details class="fsub"${open ? ' open' : ''}><summary>只用來連結分類的空資料夾（${emp.length}）</summary>${emp.map(([x]) => row(attr, x.id, x.name, 0, '')).join('')}</details>` : '');
+  const row = (attr, id, name, items, note, low) => {
+    const im = items.filter(v => v.img).length, vd = items.length - im;
+    const cnt = [vd ? vd + ' 部影片' : '', im ? im + ' 張圖片' : ''].filter(Boolean).join('・') || '空的';
+    return `<div class="frow" ${attr}="${esc(id)}"><div><b>${esc(name)}</b><small>${cnt}${note}</small></div>
+      <button class="btn" data-layer="${low ? 'up' : 'down'}" title="${low ? '移到上層' : '設為連結用，移到下層'}">${low ? '↑ 上層' : '↓ 下層'}</button><button class="btn" data-rescan="1">重新掃描</button><button class="btn dang" data-rm="1">移除</button></div>`;
+  };
+  // 兩層：有檔案的放上面；空的或你設為「連結用」的收在下面，預設收合，避免誤刪
+  const layers = (list, attr, items, note, open) => {
+    const rows = list.map(x => [x, items(x)]);
+    const isLow = ([x, it]) => x.link === true || (x.link !== false && !it.length && !note(x));
+    const full = rows.filter(r => !isLow(r)), emp = rows.filter(isLow);
+    return full.map(([x, it]) => row(attr, x.id, x.name, it, note(x), false)).join('')
+      + (emp.length ? `<details class="fsub"${open ? ' open' : ''}><summary>連結分類用的資料夾（${emp.length}）</summary>${emp.map(([x, it]) => row(attr, x.id, x.name, it, note(x), true)).join('')}</details>` : '');
   };
   $('#sheet').classList.add('wide');
-  openSheet(`<h2>資料夾</h2><p>「移除」只會把資料夾的影片移出選單，不會刪除任何檔案。</p>
+  openSheet(`<h2>資料夾</h2><p>「移除」只會把資料夾的影片移出選單，不會刪除任何檔案。只用來連結分類的資料夾可以按「↓ 下層」收起來，避免誤刪。</p>
     <div class="msec">
       <section><h3>本機資料夾</h3>
-        ${layers(dirs, 'data-dir', d => S.vids.filter(v => v.dir === d.id).length, d => d.ok ? '' : ' · 尚未允許', openSub === 'dir') || '<p>還沒有加入本機資料夾。</p>'}
+        ${layers(dirs, 'data-dir', d => S.vids.filter(v => v.dir === d.id), d => d.ok ? '' : ' · 尚未允許', openSub === 'dir') || '<p>還沒有加入本機資料夾。</p>'}
         ${FS ? '<button class="btn wide" id="dAdd" style="margin-top:8px;width:100%">＋ 加入本機資料夾</button>' : '<p>這個瀏覽器不支援本機資料夾，請用 Chrome 或 Edge。</p>'}
       </section>
       <section><h3>Google 雲端硬碟資料夾</h3>
-        ${layers(gd, 'data-gd', g => S.vids.filter(v => v.gdir === g.id).length, () => '', openSub === 'gd') || '<p>還沒有加入雲端硬碟資料夾。</p>'}
+        ${layers(gd, 'data-gd', g => S.vids.filter(v => v.gdir === g.id), () => '', openSub === 'gd') || '<p>還沒有加入雲端硬碟資料夾。</p>'}
         <button class="btn wide" id="gAdd" style="margin-top:8px;width:100%">＋ 加入雲端硬碟資料夾</button>
       </section>
     </div>
@@ -729,6 +734,12 @@ function foldersSheet(openSub) {
     if (b.dataset.rm && b.closest('.fsub') && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '確定移除？'; return; }
     const sub = b.closest('.fsub') ? (b.closest('[data-dir]') ? 'dir' : 'gd') : '';
     const d = dirs.find(x => x.id === b.closest('[data-dir]')?.dataset.dir);
+    if (b.dataset.layer) {
+      const x = d || gd.find(y => y.id === b.closest('[data-gd]')?.dataset.gd); if (!x) return;
+      x.link = b.dataset.layer === 'down';
+      if (d) saveDir(d); else save();
+      return foldersSheet(x.link ? (d ? 'dir' : 'gd') : '');
+    }
     if (d) {
       if (b.dataset.rescan) { closeSheet(); if (d.ok || await grant(d)) { S.vids.forEach(v => { if (v.dir === d.id) delete v.hidden; }); scanDir(d, true); } }
       if (b.dataset.rm) { await removeDir(d); foldersSheet(sub); }
@@ -1454,7 +1465,8 @@ function renderHome() {
       ...S.cats.filter(c => by.has(c.id)).map(c => tileHtml(s.k, c.id, c.name, by.get(c.id).filter(vis))),
       ...(by.has('none') ? [tileHtml(s.k, 'none', '未分類', by.get('none').filter(vis))] : [])];
     const [st, btn, act] = srcStatus(s.k);
-    html += `<section class="hsec src"><div class="hhead"><h2>${esc(s.name)}<small>${items.length}</small></h2><span>${esc(st)}</span>${btn ? `<button class="btn" data-hact="${act}">${esc(btn)}</button>` : ''}</div>
+    const catBtns = (s.k === 'local' && dirs.length) || (s.k === 'drive' && (S.gdirs || []).length) ? '<button class="btn" data-hact="newcat">＋ 分類</button><button class="btn" data-hact="cats">管理分類</button>' : '';
+    html += `<section class="hsec src"><div class="hhead"><h2>${esc(s.name)}<small>${items.length}</small></h2><span>${esc(st)}</span>${catBtns}${btn ? `<button class="btn" data-hact="${act}">${esc(btn === '管理' ? '資料夾' : btn)}</button>` : ''}</div>
       <div class="tiles">${tiles.join('')}</div></section>`;
   }
   html = `<div class="hgrid">${html}</div>`;
