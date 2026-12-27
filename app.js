@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.1';
+const VERSION = '1.9.2';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -964,7 +964,7 @@ function pruneCats(ids) {
 }
 // 從選單移除一個本機資料夾（不刪檔），連帶清掉它留下的空分類
 async function removeDir(d, vanished) {
-  const cands = new Set([d.cat, ...S.vids.filter(v => v.dir === d.id).map(v => v.cat)].filter(Boolean));
+  const cands = new Set([d.cat].filter(Boolean)); // 只清掉跟根資料夾同名的空分類；子資料夾的分類（例如 A、B 裡都有的 C）保留
   dirs = dirs.filter(x => x !== d);
   await idbDo('dirs', 'readwrite', s => s.delete(d.id)).catch(() => {});
   S.vids = S.vids.filter(v => v.dir !== d.id);
@@ -1289,8 +1289,7 @@ async function driveScanAll(manual) {
   try { for (const gd of [...(S.gdirs || [])]) await driveScan(gd, manual); } finally { driveBusy = false; }
 }
 function removeDriveDir(gd, vanished) {
-  const subNames = Object.keys(gd.subs || {});
-  const cands = new Set([gd.cat, ...S.vids.filter(v => v.gdir === gd.id).map(v => v.cat), ...S.cats.filter(c => subNames.includes(safeName(c.name))).map(c => c.id)].filter(Boolean));
+  const cands = new Set([gd.cat].filter(Boolean)); // 子資料夾的分類保留
   S.gdirs = (S.gdirs || []).filter(x => x !== gd);
   S.vids = S.vids.filter(v => v.gdir !== gd.id);
   const n = pruneCats(cands);
