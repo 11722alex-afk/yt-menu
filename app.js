@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.3';
+const VERSION = '1.9.4';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -697,19 +697,26 @@ function confirmDelete(v) {
 
 function dirsSheet() { foldersSheet(); }
 // 資料夾總管：本機與雲端硬碟資料夾放在同一頁
-function foldersSheet() {
+function foldersSheet(openSub) {
   const gd = S.gdirs || [];
-  const row = (attr, id, name, n, note) => `<div class="frow" ${attr}="${esc(id)}"><div><b>${esc(name)}</b><small>${n} 部${note}</small></div>
+  const row = (attr, id, name, n, note) => `<div class="frow" ${attr}="${esc(id)}"><div><b>${esc(name)}</b><small>${n ? n + ' 個檔案' : '空的'}${note}</small></div>
       <button class="btn" data-rescan="1">重新掃描</button><button class="btn dang" data-rm="1">移除</button></div>`;
+  // 兩層：有檔案的放上面；空的（只用來連結分類、建同名子資料夾）收在下面，預設收合，避免誤刪
+  const layers = (list, attr, cnt, note, open) => {
+    const rows = list.map(x => [x, cnt(x)]);
+    const full = rows.filter(([x, n]) => n || note(x)), emp = rows.filter(([x, n]) => !n && !note(x));
+    return full.map(([x, n]) => row(attr, x.id, x.name, n, note(x))).join('')
+      + (emp.length ? `<details class="fsub"${open ? ' open' : ''}><summary>只用來連結分類的空資料夾（${emp.length}）</summary>${emp.map(([x]) => row(attr, x.id, x.name, 0, '')).join('')}</details>` : '');
+  };
   $('#sheet').classList.add('wide');
   openSheet(`<h2>資料夾</h2><p>「移除」只會把資料夾的影片移出選單，不會刪除任何檔案。</p>
     <div class="msec">
       <section><h3>本機資料夾</h3>
-        ${dirs.map(d => row('data-dir', d.id, d.name, S.vids.filter(v => v.dir === d.id).length, d.ok ? '' : ' · 尚未允許')).join('') || '<p>還沒有加入本機資料夾。</p>'}
+        ${layers(dirs, 'data-dir', d => S.vids.filter(v => v.dir === d.id).length, d => d.ok ? '' : ' · 尚未允許', openSub === 'dir') || '<p>還沒有加入本機資料夾。</p>'}
         ${FS ? '<button class="btn wide" id="dAdd" style="margin-top:8px;width:100%">＋ 加入本機資料夾</button>' : '<p>這個瀏覽器不支援本機資料夾，請用 Chrome 或 Edge。</p>'}
       </section>
       <section><h3>Google 雲端硬碟資料夾</h3>
-        ${gd.map(g => row('data-gd', g.id, g.name, S.vids.filter(v => v.gdir === g.id).length, '')).join('') || '<p>還沒有加入雲端硬碟資料夾。</p>'}
+        ${layers(gd, 'data-gd', g => S.vids.filter(v => v.gdir === g.id).length, () => '', openSub === 'gd') || '<p>還沒有加入雲端硬碟資料夾。</p>'}
         <button class="btn wide" id="gAdd" style="margin-top:8px;width:100%">＋ 加入雲端硬碟資料夾</button>
       </section>
     </div>
@@ -719,15 +726,17 @@ function foldersSheet() {
     if ('close' in b.dataset) return closeSheet();
     if (b.id === 'dAdd') return addDir();
     if (b.id === 'gAdd') return drivePicker();
+    if (b.dataset.rm && b.closest('.fsub') && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '確定移除？'; return; }
+    const sub = b.closest('.fsub') ? (b.closest('[data-dir]') ? 'dir' : 'gd') : '';
     const d = dirs.find(x => x.id === b.closest('[data-dir]')?.dataset.dir);
     if (d) {
       if (b.dataset.rescan) { closeSheet(); if (d.ok || await grant(d)) { S.vids.forEach(v => { if (v.dir === d.id) delete v.hidden; }); scanDir(d, true); } }
-      if (b.dataset.rm) { await removeDir(d); foldersSheet(); }
+      if (b.dataset.rm) { await removeDir(d); foldersSheet(sub); }
       return;
     }
     const g = gd.find(x => x.id === b.closest('[data-gd]')?.dataset.gd); if (!g) return;
     if (b.dataset.rescan) { closeSheet(); if (ytTok(true)) driveScan(g, true); else ytAuth(false, 'drivescan'); }
-    if (b.dataset.rm) { removeDriveDir(g); foldersSheet(); }
+    if (b.dataset.rm) { removeDriveDir(g); foldersSheet(sub); }
   };
 }
 

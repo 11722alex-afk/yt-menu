@@ -161,3 +161,6 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
   .hgrid .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
   .hgrid .hhead span{min-width:0}
 }
+.fsub{margin-top:8px;border:1px dashed var(--line);border-radius:12px;padding:4px 10px}
+.fsub summary{cursor:pointer;padding:8px 0;color:var(--sub);font-size:14px}
+.fsub .frow{opacity:.85}
