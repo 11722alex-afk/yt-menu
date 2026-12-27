@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.10';
+const VERSION = '1.9.11';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -1153,6 +1153,13 @@ function merge3(b, l, r, key) { // 以 id 合併陣列：只有一邊改就用�
   }
   return out;
 }
+// 分類順序：本機調過順序就用本機的，否則用雲端的
+function keepOrder(list, b, l, r) {
+  const ids = a => a.map(x => x.id).join('|');
+  const ref = (ids(l) !== ids(b) ? l : r).map(x => x.id);
+  const pos = id => { const i = ref.indexOf(id); return i < 0 ? 1e9 : i; };
+  return list.map((x, i) => [x, i]).sort((p, q) => pos(p[0].id) - pos(q[0].id) || p[1] - q[1]).map(p => p[0]);
+}
 function mergeVal(b, l, r) { return stable(l) === stable(b) ? r : l; }
 function mergeAll(base, loc, rem) {
   // 兩台各自建了同名分類（例如 YouTube 同步）→ 統一用雲端的 id
@@ -1169,7 +1176,7 @@ function mergeAll(base, loc, rem) {
   const ytMap = {};
   for (const k of new Set([...Object.keys(rem.ytMap), ...Object.keys(loc.ytMap)])) { const v = mergeVal(base.ytMap[k], loc.ytMap[k], rem.ytMap[k]); if (v) ytMap[k] = v; }
   return {
-    cats: merge3(base.cats, loc.cats, rem.cats, c => c.id),
+    cats: keepOrder(merge3(base.cats, loc.cats, rem.cats, c => c.id), base.cats, loc.cats, rem.cats),
     vids: merge3(base.vids, loc.vids, rem.vids, v => v.id),
     gdirs: merge3(base.gdirs, loc.gdirs, rem.gdirs, g => g.id),
     ytMap, ytOff: mergeVal(base.ytOff, loc.ytOff, rem.ytOff), ytLiked: mergeVal(base.ytLiked, loc.ytLiked, rem.ytLiked), readImg: mergeVal(base.readImg, loc.readImg, rem.readImg), ytGone: [...new Set([...(rem.ytGone || []), ...(loc.ytGone || [])])].filter(x => !(base.ytGone || []).includes(x) || (loc.ytGone || []).includes(x) && (rem.ytGone || []).includes(x)),
