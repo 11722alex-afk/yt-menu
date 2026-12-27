@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.13';
+const VERSION = '1.9.14';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -743,10 +743,12 @@ async function playLocal(id) {
   try { f = await localFile(v); } catch (e) { toast(e.message === 'perm' ? '需要允許讀取資料夾' : '找不到這個檔案，可能已被移動或刪除'); return; }
   const url = URL.createObjectURL(f);
   $('#sheet').classList.add('pl'); $('#sheet').style.removeProperty('--ar');
-  openSheet(`<div class="pwrap" id="pwrap"><div class="pbox" id="pbox"><video id="player" controls autoplay playsinline src="${esc(url)}"></video></div>
+  const PS = { s: '58vh', m: '70vh', l: '80vh' }; let ps = localStorage.getItem('ytmenu.psize') || 's'; if (!PS[ps]) ps = 's';
+  $('#sheet').style.setProperty('--ph', PS[ps]);
+  openSheet(`<div class="plv"><div class="pwrap" id="pwrap"><div class="pbox" id="pbox"><video id="player" controls autoplay playsinline src="${esc(url)}"></video></div>
     <div class="pctl" id="pctl" hidden><button class="icon" id="pPlay" aria-label="播放／暫停"><svg viewBox="0 0 24 24"><path id="pIco" d="M8 5v14l11-7z"/></svg></button><input type="range" id="pSeek" min="0" max="1000" value="0" aria-label="進度"><span id="pTime">0:00</span><button class="icon" id="pFs" aria-label="全螢幕"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div></div>
-    <h2 style="margin-top:12px">${esc(v.title)}</h2><p>${esc([dirName(v.dir) + '/' + v.path, fmtSize(v.size)].join(' · '))}</p>
-    <div class="row"><button class="btn" id="fsBtn">全螢幕</button><button class="btn" id="pMore">分類／刪除…</button><button class="btn wide" data-close>關閉</button></div>`);
+    <div class="pside"><h2>${esc(v.title)}</h2><p>${esc([dirName(v.dir) + '/' + v.path, fmtSize(v.size)].join(' · '))}</p>
+    <div class="row"><div class="seg" id="pSize">${[['s', '小'], ['m', '中'], ['l', '大']].map(([k, t]) => `<button class="btn${k === ps ? ' on' : ''}" data-ps="${k}">${t}</button>`).join('')}</div><button class="btn" id="fsBtn">全螢幕</button><button class="btn" id="pMore">分類／刪除…</button><button class="btn wide" data-close>關閉</button></div></div></div>`);
   onClose = () => { const p = $('#player'); if (p) { p.pause(); p.removeAttribute('src'); p.load(); } URL.revokeObjectURL(url); };
   $('#player').onerror = () => toast('瀏覽器無法播放這個格式（常見於 MKV、AVI）');
   fitPlayer(url);
@@ -755,6 +757,10 @@ async function playLocal(id) {
     const b = e.target.closest('button'); if (!b) return;
     if (('close' in b.dataset)) closeSheet();
     if (b.id === 'fsBtn' || b.id === 'pFs') return document.fullscreenElement ? document.exitFullscreen() : $('#pwrap').requestFullscreen?.().catch(() => {});
+    if (b.dataset.ps) { // 播放框大小：小／中／大，記在這台裝置
+      localStorage.setItem('ytmenu.psize', b.dataset.ps); $('#sheet').style.setProperty('--ph', PS[b.dataset.ps]);
+      $('#pSize').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); return;
+    }
     if (b.id === 'pPlay') { const p = $('#player'); p.paused ? p.play() : p.pause(); }
     if (b.id === 'pMore') { closeSheet(); localSheet(v); }
   };
