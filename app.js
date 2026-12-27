@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.9.0';
+const VERSION = '1.9.1';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -545,7 +545,7 @@ async function* walk(h, pre, depth) {
   }
 }
 async function scanDir(d, report) {
-  const seen = new Set(); let added = 0;
+  const seen = new Set(); let added = 0, repaired = 0;
   const now = Date.now();
   try {
     for await (const [path, fh] of walk(d.handle, '', 0)) {
@@ -560,11 +560,17 @@ async function scanDir(d, report) {
         S.vids.push(v); added++;
       }
       v.size = f.size; v.mtime = f.lastModified;
+      if (v.cat && !S.cats.some(c => c.id === v.cat)) { // 分類不見了 → 依子資料夾名稱找回
+        const sub = path.includes('/') ? path.split('/')[0] : '';
+        const nm = sub || d.name, twin = S.cats.find(c => c.name === nm || safeName(c.name) === nm);
+        if (twin) v.cat = twin.id; else { S.cats.push({ id: v.cat, name: nm }); repaired++; }
+      }
     }
   } catch (e) {
     if (e.name === 'NotFoundError') { await removeDir(d, true); return; } // 整個資料夾在硬碟上被刪了
     d.ok = false; render(); return;
   }
+  if (repaired) toast(`已依資料夾名稱找回 ${repaired} 個分類`);
   const before = S.vids.length;
   const goneCats = new Set(S.vids.filter(v => v.kind === 'f' && v.dir === d.id && !seen.has(v.id)).map(v => v.cat));
   S.vids = S.vids.filter(v => v.kind !== 'f' || v.dir !== d.id || seen.has(v.id)); // 檔案已不在就移出清單
@@ -572,7 +578,7 @@ async function scanDir(d, report) {
   for (const id of [...goneCats]) { const c = S.cats.find(x => x.id === id); if (!c || await exists(d.handle, safeName(c.name), 'dir')) goneCats.delete(id); }
   pruneCats(goneCats); // 子資料夾被刪掉、分類也空了 → 分類一起移除
   save(); render();
-  if (report) toast(`「${d.name}」：新增 ${added} 部${gone ? `、移除 ${gone} 部已不存在的` : ''}`);
+  if (report) toast(`「${d.name}」：新增 ${added} 部${gone ? `、移除 ${gone} 部已不存在的` : ''}${repaired ? `、找回 ${repaired} 個分類` : ''}`);
   thumbQueue(d);
 }
 
@@ -1135,11 +1141,14 @@ async function cloudSync(manual) {
     let rem = null;
     if (f) { const j = await cApi('GET', D + '/' + f.id + '?alt=media'); rem = j && j.data ? Object.assign(pick({}), j.data) : null; }
     let base = pick({}); try { const b = JSON.parse(localStorage.getItem(BASE)); if (b) base = Object.assign(pick({}), b); } catch (e) {}
+    // 注意：從這裡到寫回 S 之間不能有 await，否則同時掃描資料夾新增的分類會被蓋掉
     const loc = JSON.parse(JSON.stringify(pick(S)));
     const merged = rem ? mergeAll(base, loc, rem) : loc;
     const before = stable(pick(S));
     // 寫回本機（保留本機資料夾的影片）
     const locals = S.vids.filter(v => v.kind === 'f');
+    const need = new Set([...locals.map(v => v.cat), ...dirs.map(d => d.cat)].filter(Boolean));
+    for (const c of S.cats) if (need.has(c.id) && !merged.cats.some(x => x.id === c.id)) merged.cats.push(c); // 本機資料夾還在用的分類不能被其他裝置刪掉
     Object.assign(S, { cats: merged.cats, gdirs: merged.gdirs, ytMap: merged.ytMap, ytOff: merged.ytOff, ytLiked: merged.ytLiked, readImg: merged.readImg, ytGone: merged.ytGone });
     S.vids = [...merged.vids, ...locals];
     if (S.cur !== 'all' && S.cur !== 'none' && !S.cats.some(c => c.id === S.cur)) S.cur = 'all';
@@ -1412,33 +1421,37 @@ function srcStatus(k) {
 }
 function tileHtml(src, catId, name, items) {
   const imgs = items.filter(v => v.img).length, vids = items.length - imgs;
-  const cover = [...items].sort((a, b) => b.added - a.added)[0];
   const cnt = [vids ? `${vids} 部影片` : '', imgs ? `${imgs} 張圖片` : ''].filter(Boolean).join('・') || '空的';
   return `<button class="tile" data-open-cat="${esc(catId)}" data-src="${esc(src)}">
-    <span class="tcover">${cover ? `<img loading="lazy" alt="" src="${esc(thumbOf(cover))}">` : ''}</span>
     <span class="tname">${esc(name)}</span><span class="tcnt">${esc(cnt)}</span></button>`;
 }
 function renderHome() {
-  const base = S.vids.filter(v => !v.hidden && !(S.hideWatched && v.seen) && !(v.img && S.readImg === false));
+  // 分類歸屬看全部影片（看過的也算），卡片上的數量才套用「隱藏看過的」
+  const base = S.vids.filter(v => !v.hidden && !(v.img && S.readImg === false));
+  const vis = v => !(S.hideWatched && v.seen);
   const catOf = v => v.cat && S.cats.some(c => c.id === v.cat) ? v.cat : 'none';
+  const used = new Set(base.map(catOf));
+  const empty = S.cats.filter(c => !used.has(c.id));
+  // 還沒有影片的分類：有本機資料夾就放本機區（新分類會在資料夾裡建同名子資料夾），否則放雲端區，都沒有才放「其他分類」
+  const emptyIn = dirs.length ? 'local' : (S.gdirs || []).length ? 'drive' : '';
   let html = '';
   for (const s of SOURCES) {
     const items = base.filter(s.test);
     const show = items.length || s.k !== 'bili' || false;
     if (!show) continue;
     const by = new Map(); items.forEach(v => { const c = catOf(v); if (!by.has(c)) by.set(c, []); by.get(c).push(v); });
-    const tiles = [tileHtml(s.k, 'all', '全部', items),
-      ...S.cats.filter(c => by.has(c.id)).map(c => tileHtml(s.k, c.id, c.name, by.get(c.id))),
-      ...(by.has('none') ? [tileHtml(s.k, 'none', '未分類', by.get('none'))] : [])];
+    if (s.k === emptyIn) empty.forEach(c => by.set(c.id, []));
+    const tiles = [tileHtml(s.k, 'all', '全部', items.filter(vis)),
+      ...S.cats.filter(c => by.has(c.id)).map(c => tileHtml(s.k, c.id, c.name, by.get(c.id).filter(vis))),
+      ...(by.has('none') ? [tileHtml(s.k, 'none', '未分類', by.get('none').filter(vis))] : [])];
     const [st, btn, act] = srcStatus(s.k);
     html += `<section class="hsec src"><div class="hhead"><h2>${esc(s.name)}<small>${items.length}</small></h2><span>${esc(st)}</span>${btn ? `<button class="btn" data-hact="${act}">${esc(btn)}</button>` : ''}</div>
       <div class="tiles">${tiles.join('')}</div></section>`;
   }
   html = `<div class="hgrid">${html}</div>`;
-  const used = new Set(base.map(catOf));
-  const empty = S.cats.filter(c => !used.has(c.id));
-  html += `<section class="hsec"><div class="hhead"><h2>其他分類</h2><span>${empty.length ? '還沒有影片的分類' : ''}</span><button class="btn" data-hact="newcat">＋ 新分類</button><button class="btn" data-hact="cats">管理分類</button></div>
-    ${empty.length ? `<div class="pick">${empty.map(c => `<button class="chip" data-open-cat="${esc(c.id)}" data-src="all">${esc(c.name)}</button>`).join('')}</div>` : ''}</section>`;
+  const rest = emptyIn ? [] : empty;
+  html += `<section class="hsec"><div class="hhead"><h2>${rest.length ? '其他分類' : '分類'}</h2><span>${rest.length ? '還沒有影片的分類' : ''}</span><button class="btn" data-hact="newcat">＋ 新分類</button><button class="btn" data-hact="cats">管理分類（排序、改名）</button></div>
+    ${rest.length ? `<div class="pick">${rest.map(c => `<button class="chip" data-open-cat="${esc(c.id)}" data-src="all">${esc(c.name)}</button>`).join('')}</div>` : ''}</section>`;
   if (!S.vids.length) html = `<div class="empty"><strong>還沒有影片</strong>在 YouTube 或 B 站 App 按「分享」選「影片選單」，或按右上角資料夾圖示加入本機／雲端資料夾，也可以按右下角＋貼上連結。</div>` + html;
   $('#home').innerHTML = html;
 }
