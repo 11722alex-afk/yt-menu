@@ -1,7 +1,7 @@
 :root{color-scheme:light dark;
   --bg:light-dark(#ffffff,#121212);--card:light-dark(#f3f2f0,#1e1e1e);--line:light-dark(#e4e2de,#2c2c2c);
   --ink:light-dark(#161514,#f1efec);--sub:light-dark(#66625c,#a7a29b);
-  --acc:#d93a26;--acc-ink:#fff;--chip:light-dark(#efedea,#262626)}
+  --acc:#6b7f8e;--acc-ink:#fff;--chip:light-dark(#efedea,#262626)}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow-x:clip;
@@ -69,12 +69,12 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .row{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
 .btn{min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:15px}
 .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
-.btn.dang{color:var(--acc)}
+.btn.dang{color:#b5574d}
 .btn.wide{flex:1}
 .menu{display:grid;gap:2px;margin:0 -8px}
 .menu button,.menu label{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 12px;border:0;background:none;border-radius:10px;text-align:left;font-size:16px;width:100%}
 .menu button:active,.menu label:active{background:var(--card)}
-.menu .dang{color:var(--acc)}
+.menu .dang{color:#b5574d}
 .mc{display:flex;align-items:center;gap:6px;padding:4px 0;border-bottom:1px solid var(--line)}
 .mc input{flex:1;height:44px}
 .mc .icon{color:var(--sub);flex:none}
@@ -85,7 +85,7 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .prog i{display:block;height:100%;background:var(--acc);width:0}
 
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));z-index:20;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:15px;display:flex;gap:14px;align-items:center;max-width:calc(100% - 32px);box-shadow:0 4px 16px rgb(0 0 0/.25)}
-.toast button{border:0;background:none;color:#ff8a78;font-weight:700;min-height:36px;padding:0 4px}
+.toast button{border:0;background:none;color:#b9cfdd;font-weight:700;min-height:36px;padding:0 4px}
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:no-preference){.sheet:not([hidden]){animation:up .18s ease-out}@keyframes up{from{transform:translateY(40px);opacity:.6}}}
 .auth{display:flex;gap:12px;align-items:center;margin:0 16px 8px;padding:10px 12px;border-radius:12px;background:var(--card);font-size:14px}
