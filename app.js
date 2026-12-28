@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.4';
+const VERSION = '1.10.5';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -1792,6 +1792,7 @@ $('#btnUnsub').onclick = () => {
 };
 
 // ---------- 啟動 ----------
+$('#ver').textContent = 'v' + VERSION; // 抬頭顯示版次，方便確認是否已更新
 window.__ytmStage = '啟動中：畫首頁';
 S.home = true; if (location.hash === '#list') history.replaceState(null, '', location.pathname + location.search);
 render();

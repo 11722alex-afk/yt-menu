@@ -190,3 +190,4 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 @media(max-width:899px){#pSize{display:none}}
 .hgrid .hhead{flex-wrap:wrap}
 .hgrid .hhead span{order:9;flex-basis:100%;margin:2px 0 0}
+.top h1 small{font-size:12px;font-weight:400;opacity:.8;margin-left:8px;letter-spacing:0}
