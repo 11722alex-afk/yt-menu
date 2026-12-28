@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.2';
+const VERSION = '1.10.3';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -149,7 +149,7 @@ addEventListener('online', () => { S.vids.forEach(v => delete v.tries); fetchTit
 function shown(v) {
   if (v.hidden || (S.hideWatched && v.seen) || (v.img && S.readImg === false)) return false;
   if (S.src === 'yt' && (v.kind === 'f' || v.kind === 'b' || v.kind === 'g' || v.sub)) return false;
-  if (S.src === 'sub' && !v.sub && !(v.ch && String(S.cur).startsWith('ch:'))) return false;
+  if (S.src === 'sub' && !v.sub && !v.ch) return false; // 收藏過的訂閱影片在訂閱區也照樣看得到
   if (S.src === 'drive' && v.kind !== 'g') return false;
   if (S.src === 'bili' && v.kind !== 'b') return false;
   if (S.src === 'local' && v.kind !== 'f') return false;
@@ -917,7 +917,7 @@ async function ytAll(path, params) {
 const ytCanEdit = v => !!(S.ytClient && ytOn() && (v.kind === 'v' || v.kind === 's'));
 const plOfCat = cat => cat && Object.keys(S.ytMap || {}).find(k => S.ytMap[k] === cat && k !== 'LL' && (S.ytPls || []).some(p => p.id === k));
 function ytMoveTo(v, catId) {
-  snap(); v.cat = catId; if (v.sub) { v.ch = v.sub; delete v.sub; v.added = Date.now(); } // 記住來自哪個頻道，頻道卡片裡還看得到 // 訂閱的影片移到分類＝收藏
+  snap(); v.cat = catId; if (v.sub) { v.ch = v.sub; delete v.sub; } // 不改時間，清單裡位置不跳 // 記住來自哪個頻道，頻道卡片裡還看得到 // 訂閱的影片移到分類＝收藏
   const to = ytCanEdit(v) && plOfCat(catId);
   const q = !!(to && to !== v.yt);
   if (q) { (S.ytOps ||= []).push({ vid: v.id, to, from: v.yt && v.yt !== 'LL' ? v.yt : '', ypi: v.ypi || '' }); ytOpsLater(); }
@@ -1636,7 +1636,7 @@ function renderHome() {
       const ch = new Map(); base.forEach(v => { const k = v.sub || v.ch; if (!k) return; if (!ch.has(k)) ch.set(k, []); ch.get(k).push(v); });
       const latest = id => Math.max(0, ...(ch.get(id) || []).map(v => v.added));
       const chans = [...(S.subs || [])].sort((a, b) => latest(b.id) - latest(a.id));
-      const tiles = [tileHtml('sub', 'subnew', '訂閱新片', items.filter(v => v.added > Date.now() - SUB_DAYS * 864e5).filter(vis)),
+      const tiles = [tileHtml('sub', 'subnew', '訂閱新片', base.filter(v => (v.sub || v.ch) && v.added > Date.now() - SUB_DAYS * 864e5).filter(vis)),
         ...chans.map(c => tileHtml('sub', 'ch:' + c.id, c.title, (ch.get(c.id) || []).filter(vis)))];
       const [st, btn, act] = srcStatus('sub');
       html += `<section class="hsec src"><div class="hhead"><h2>${esc(s.name)}<small>${chans.length}</small></h2><span>${esc(st)}</span>${btn ? `<button class="btn" data-hact="${act}">${esc(btn)}</button>` : ''}</div>
