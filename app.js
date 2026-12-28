@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.1';
+const VERSION = '1.10.2';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -149,7 +149,7 @@ addEventListener('online', () => { S.vids.forEach(v => delete v.tries); fetchTit
 function shown(v) {
   if (v.hidden || (S.hideWatched && v.seen) || (v.img && S.readImg === false)) return false;
   if (S.src === 'yt' && (v.kind === 'f' || v.kind === 'b' || v.kind === 'g' || v.sub)) return false;
-  if (S.src === 'sub' && !v.sub) return false;
+  if (S.src === 'sub' && !v.sub && !(v.ch && String(S.cur).startsWith('ch:'))) return false;
   if (S.src === 'drive' && v.kind !== 'g') return false;
   if (S.src === 'bili' && v.kind !== 'b') return false;
   if (S.src === 'local' && v.kind !== 'f') return false;
@@ -178,7 +178,7 @@ function visible() {
     if (!shown(v)) return false;
     if (S.src === 'sub') { // 訂閱：新片總表（14 天內）或單一頻道
       if (S.cur === 'subnew' && !(v.added > Date.now() - SUB_DAYS * 864e5)) return false;
-      if (String(S.cur).startsWith('ch:') && v.sub !== String(S.cur).slice(3)) return false;
+      if (String(S.cur).startsWith('ch:') && (v.sub || v.ch) !== String(S.cur).slice(3)) return false;
     } else {
       const k = v.cat && S.cats.some(x => x.id === v.cat) ? v.cat : 'none';
       if (S.cur !== 'all' && S.cur !== k) return false;
@@ -917,7 +917,7 @@ async function ytAll(path, params) {
 const ytCanEdit = v => !!(S.ytClient && ytOn() && (v.kind === 'v' || v.kind === 's'));
 const plOfCat = cat => cat && Object.keys(S.ytMap || {}).find(k => S.ytMap[k] === cat && k !== 'LL' && (S.ytPls || []).some(p => p.id === k));
 function ytMoveTo(v, catId) {
-  snap(); v.cat = catId; if (v.sub) { delete v.sub; v.added = Date.now(); } // 訂閱的影片移到分類＝收藏
+  snap(); v.cat = catId; if (v.sub) { v.ch = v.sub; delete v.sub; v.added = Date.now(); } // 記住來自哪個頻道，頻道卡片裡還看得到 // 訂閱的影片移到分類＝收藏
   const to = ytCanEdit(v) && plOfCat(catId);
   const q = !!(to && to !== v.yt);
   if (q) { (S.ytOps ||= []).push({ vid: v.id, to, from: v.yt && v.yt !== 'LL' ? v.yt : '', ypi: v.ypi || '' }); ytOpsLater(); }
@@ -1632,11 +1632,12 @@ function renderHome() {
     const show = s.k === 'sub' ? items.length || (S.subs || []).length : items.length || s.k !== 'bili' || false;
     if (!show) continue;
     if (s.k === 'sub') { // 訂閱：新片總表＋每個頻道一張卡（依最新上傳排序）
-      const ch = new Map(); items.forEach(v => { if (!ch.has(v.sub)) ch.set(v.sub, []); ch.get(v.sub).push(v); });
+      // 每個訂閱頻道都顯示（含已收藏的影片），就算新片都收藏完了，卡片也不會消失
+      const ch = new Map(); base.forEach(v => { const k = v.sub || v.ch; if (!k) return; if (!ch.has(k)) ch.set(k, []); ch.get(k).push(v); });
       const latest = id => Math.max(0, ...(ch.get(id) || []).map(v => v.added));
-      const chans = [...(S.subs || [])].filter(c => ch.has(c.id)).sort((a, b) => latest(b.id) - latest(a.id));
+      const chans = [...(S.subs || [])].sort((a, b) => latest(b.id) - latest(a.id));
       const tiles = [tileHtml('sub', 'subnew', '訂閱新片', items.filter(v => v.added > Date.now() - SUB_DAYS * 864e5).filter(vis)),
-        ...chans.map(c => tileHtml('sub', 'ch:' + c.id, c.title, ch.get(c.id).filter(vis)))];
+        ...chans.map(c => tileHtml('sub', 'ch:' + c.id, c.title, (ch.get(c.id) || []).filter(vis)))];
       const [st, btn, act] = srcStatus('sub');
       html += `<section class="hsec src"><div class="hhead"><h2>${esc(s.name)}<small>${chans.length}</small></h2><span>${esc(st)}</span>${btn ? `<button class="btn" data-hact="${act}">${esc(btn)}</button>` : ''}</div>
         <div class="tiles">${tiles.join('')}</div></section>`;
