@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.7';
+const VERSION = '1.10.8';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -238,6 +238,7 @@ function render() {
   $('#lTitle').textContent = q ? `搜尋「${q}」` : (S.cur === 'all' ? '全部' : S.cur === 'none' ? '未分類' : S.cur === 'subnew' ? '訂閱新片' : String(S.cur).startsWith('ch:') ? ((S.subs || []).find(c => c.id === S.cur.slice(3))?.title || '頻道') : catName(S.cur));
   $('#lSub').textContent = q ? '' : srcName(S.src);
   $('#btnUnsub').hidden = !!q || !String(S.cur).startsWith('ch:');
+  $('#btnYtPl').hidden = !!q || !ytPlCandidates().length;
   const nImg = list.filter(v => v.img).length;
   $('#count').textContent = nImg ? `${list.length - nImg} 部影片・${nImg} 張圖片` : `${list.length} 部影片`;
   $('#hideWatched').checked = S.hideWatched;
@@ -1765,6 +1766,38 @@ $('#q').oninput = render;
 $('#hideWatched').onchange = e => { S.hideWatched = e.target.checked; save(); render(); };
 $('#sort').onchange = e => { S.sort = e.target.value; save(); render(); };
 $('#src').onchange = e => { S.src = e.target.value; save(); render(); };
+
+// 自建分類 → 在 YouTube 建立同名播放清單（私人），把分類裡的 YouTube 影片加進去，之後換分類就會連動
+function ytPlCandidates() {
+  const c = S.cats.find(x => x.id === S.cur);
+  if (!c || !S.ytClient || !ytOn() || plOfCat(c.id)) return [];
+  return S.vids.filter(v => v.cat === c.id && (v.kind === 'v' || v.kind === 's') && !v.sub);
+}
+$('#btnYtPl').onclick = () => {
+  const c = S.cats.find(x => x.id === S.cur), vids = ytPlCandidates(); if (!c || !vids.length) return;
+  const many = vids.length > 150;
+  openSheet(`<h2>在 YouTube 建立播放清單「${esc(c.name)}」？</h2>
+    <p>會在你的 YouTube 建一個<b>私人</b>播放清單，並把這個分類裡的 ${vids.length} 部 YouTube 影片加進去。之後在 App 把影片換進或換出這個分類，YouTube 播放清單也會跟著更新。</p>
+    ${many ? `<p style="color:#b5574d">YouTube 每天的免費額度大約只能加 190 部影片，超過的部分會在明天打開 App 時繼續加。</p>` : ''}
+    <div class="row"><button class="btn wide" data-close>取消</button><button class="btn pri wide" id="plOk">建立</button></div>`);
+  $('#sheet').onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if ('close' in b.dataset) return closeSheet();
+    if (b.id !== 'plOk') return;
+    if (!tokAll()) { closeSheet(); return ytAuth(false, 'ytsync'); }
+    b.disabled = true; b.textContent = '建立中…';
+    try {
+      const j = await ytReq('POST', 'playlists', { part: 'snippet,status' }, { snippet: { title: c.name }, status: { privacyStatus: 'private' } });
+      (S.ytMap ||= {})[j.id] = c.id; (S.ytPls ||= []).push({ id: j.id, title: c.name, n: 0 });
+      for (const v of vids) (S.ytOps ||= []).push({ vid: v.id, to: j.id, from: '' });
+      save(); closeSheet(); render(); toast(`已建立播放清單「${c.name}」，正在加入 ${vids.length} 部影片…`);
+      ytRun(false);
+    } catch (err) {
+      b.disabled = false; b.textContent = '建立';
+      toast(err.message === 'auth' ? 'Google 登入過期，請重新登入後再試' : '建立失敗：' + err.message);
+    }
+  };
+};
 
 // 退訂頻道（YouTube 上也取消訂閱，先確認）
 $('#btnUnsub').onclick = () => {
