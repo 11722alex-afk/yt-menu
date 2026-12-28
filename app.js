@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.3';
+const VERSION = '1.10.4';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -1341,7 +1341,8 @@ async function cloudSync(manual) {
     for (const c of S.cats) if (need.has(c.id) && !merged.cats.some(x => x.id === c.id)) merged.cats.push(c); // 本機資料夾還在用的分類不能被其他裝置刪掉
     Object.assign(S, { cats: merged.cats, gdirs: merged.gdirs, ytMap: merged.ytMap, ytOff: merged.ytOff, ytLiked: merged.ytLiked, readImg: merged.readImg, ytGone: merged.ytGone });
     S.vids = [...merged.vids, ...locals];
-    if (S.cur !== 'all' && S.cur !== 'none' && !S.cats.some(c => c.id === S.cur)) S.cur = 'all';
+    const special = S.cur === 'all' || S.cur === 'none' || S.cur === 'subnew' || String(S.cur).startsWith('ch:'); // 訂閱頻道等畫面不是分類，別被同步重設
+    if (!special && !S.cats.some(c => c.id === S.cur)) S.cur = 'all';
     const changed = stable(pick(S)) !== before;
     if (!rem || stable(merged) !== stable(rem)) {
       const body = JSON.stringify({ app: 'yt-menu', v: 1, at: Date.now(), data: merged });
