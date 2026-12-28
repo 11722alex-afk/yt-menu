@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.5';
+const VERSION = '1.10.6';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -218,7 +218,7 @@ function itemHtml(v) {
   const title = v.title || (v.gone ? '（影片已刪除或設為私人）' : '讀取標題中…');
   const sub = [v.author, S.cur === 'all' ? catName(v.cat) : ''].filter(Boolean).map(esc).join(' · ');
   return `<div class="item${v.seen ? ' seen' : ''}" data-id="${esc(v.id)}">
-  <a href="${esc(openUrl(v))}" data-open="${esc(v.id)}" rel="noopener">
+  <a href="${esc(openUrl(v))}" data-open="${esc(v.id)}"${isAndroid ? '' : ' target="_blank"'} rel="noopener">
     <div class="th"><img loading="lazy" alt="" src="${esc(thumb(v.id))}">${v.kind === 's' ? '<span class="tag">Shorts</span>' : v.kind === 'b' ? '<span class="tag">B站</span>' : ''}</div>
     <div class="meta"><div class="t">${esc(title)}</div><div class="s">${v.seen ? '<span class="seenbadge">看過</span> · ' : ''}${sub}</div></div>
   </a>
@@ -371,7 +371,7 @@ function videoSheet(id) {
       return;
     }
     if (a === 'copy') { try { await navigator.clipboard.writeText(watchUrl(v)); toast('已複製'); } catch (err) { toast(watchUrl(v)); } closeSheet(); }
-    if (a === 'browser') { closeSheet(); location.href = watchUrl(v); }
+    if (a === 'browser') { closeSheet(); if (isAndroid) location.href = watchUrl(v); else open(watchUrl(v), '_blank', 'noopener'); }
     if (a === 'del') {
       const pl = ytCanEdit(v) && (S.ytPls || []).find(p => p.id === v.yt);
       if (!pl && !v.yt) { snap(); S.vids = S.vids.filter(x => x !== v); if (v.sub) (S.ytGone ||= []).push(v.id); save(); closeSheet(); render(); toast('已刪除', true); return; }
