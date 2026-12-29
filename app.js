@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.14';
+const VERSION = '1.10.15';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -302,11 +302,13 @@ function addSheet(prefill) {
   const shared = ids.size > 0;
   let sel = S.home === false && S.cur !== 'all' && S.cur !== 'none' ? S.cur : (S.lastCat && S.cats.some(c => c.id === S.lastCat) ? S.lastCat : null);
   const first = [...ids.keys()][0];
+  // 分類清單只列影片會去的那一區：全是 B 站連結 → B 站區，其他 → YouTube 區（其餘分類收在「更多分類…」）
+  const addSrc = () => { const k = [...parseIds($('#links')?.value ?? prefill ?? '').keys()]; return k.length && k.every(id => id.startsWith('bili:')) ? 'bili' : 'yt'; };
   openSheet(`<h2>${shared ? '加入這部影片' : '加入影片'}</h2>
     ${shared && ids.size === 1 ? `<div class="vhead"><div class="th"><img alt="" src="${esc(thumb(first))}"></div><div class="t" id="shTitle">${esc(S.vids.find(v => v.id === first)?.title || titleHints.get(first) || '')}</div></div>` : ''}
     <textarea id="links" placeholder="貼上 YouTube 或 B 站連結，一次可以貼很多個" ${shared ? 'hidden' : ''}>${esc(prefill || '')}</textarea>
     <h3>${shared ? '點分類就加入' : '放到哪個分類'}</h3>
-    <div id="pickWrap">${catPick(sel, true)}</div>
+    <div id="pickWrap">${catPick(sel, true, addSrc())}</div>
     ${shared ? '' : '<div class="row"><button class="btn wide" data-close>取消</button><button class="btn pri wide" id="doAdd">加入</button></div>'}`);
   if (shared && ids.size === 1) {
     const v = S.vids.find(x => x.id === first);
@@ -321,11 +323,13 @@ function addSheet(prefill) {
     const n = catName(cat);
     toast(r.added ? `已加入「${n}」${r.added > 1 ? ` ${r.added} 部` : ''}` : r.moved ? `已移到「${n}」` : `已經在「${n}」了`, r.added || r.moved);
   };
+  let lastSrc = addSrc();
+  $('#links').oninput = () => { const k = addSrc(); if (k !== lastSrc) { lastSrc = k; $('#pickWrap').innerHTML = catPick(sel, true, k); } };
   $('#sheet').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     if (('close' in b.dataset)) return closeSheet();
-    if (b.dataset.newcat) return newCatInline(c => { sel = c.id; if (shared) commit(sel); else $('#pickWrap').innerHTML = catPick(sel, true); });
-    if ('pick' in b.dataset) { sel = b.dataset.pick || null; if (shared) return commit(sel); $('#pickWrap').innerHTML = catPick(sel, true); return; }
+    if (b.dataset.newcat) return newCatInline(c => { sel = c.id; if (shared) commit(sel); else $('#pickWrap').innerHTML = catPick(sel, true, addSrc()); });
+    if ('pick' in b.dataset) { sel = b.dataset.pick || null; if (shared) return commit(sel); $('#pickWrap').innerHTML = catPick(sel, true, addSrc()); return; }
     if (b.id === 'doAdd') commit(sel);
   };
 }
