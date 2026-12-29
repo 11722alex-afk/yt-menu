@@ -49,6 +49,7 @@
     <option value="local">本機</option>
     <option value="drive">雲端硬碟</option>
   </select>
+  <button id="btnSel" class="btn" style="min-height:36px">多選</button>
   <select id="sort" aria-label="排序">
     <option value="new">最新加入</option>
     <option value="old">最早加入</option>
@@ -64,6 +65,14 @@
 
 <div id="scrim" class="scrim" hidden></div>
 <section id="sheet" class="sheet" hidden role="dialog" aria-modal="true"></section>
+<div id="selBar" class="selbar" hidden>
+  <button class="btn dang" id="selDel">刪除</button>
+  <button class="btn" id="selMove">移到分類</button>
+  <button class="btn" id="selSeen">標為看過</button>
+  <button class="btn" id="selAll">全選</button>
+  <button class="btn" id="selExit">完成</button>
+  <span id="selN"></span>
+</div>
 <div id="toast" class="toast" hidden></div>
 
 <script>

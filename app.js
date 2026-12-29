@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.9';
+const VERSION = '1.10.10';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -231,10 +231,11 @@ function render() {
   $('#home').hidden = !home; $('#listHead').hidden = home; $('.bar').hidden = home; $('#list').hidden = home;
   $('#cats').hidden = true;
   renderAuthBar();
-  if (home) { renderHome(); $('#empty').hidden = true; return; }
+  if (home) { selMode = false; selIds.clear(); selUi([]); renderHome(); $('#empty').hidden = true; return; }
   if (q) { S.cur = 'all'; S.src = 'all'; }
   const list = visible();
   $('#list').innerHTML = list.map(itemHtml).join('');
+  selUi(list);
   $('#lTitle').textContent = q ? `搜尋「${q}」` : (S.cur === 'all' ? '全部' : S.cur === 'none' ? '未分類' : S.cur === 'subnew' ? '訂閱新片' : String(S.cur).startsWith('ch:') ? ((S.subs || []).find(c => c.id === S.cur.slice(3))?.title || '頻道') : catName(S.cur));
   $('#lSub').textContent = q ? '' : srcName(S.src);
   $('#btnUnsub').hidden = !!q || !String(S.cur).startsWith('ch:');
@@ -1749,6 +1750,12 @@ $('#cats').addEventListener('pointerdown', e => {
 $('#cats').addEventListener('contextmenu', e => e.preventDefault());
 
 $('#list').addEventListener('click', e => {
+  if (selMode) { // 多選模式：點一下＝勾選／取消
+    const it = e.target.closest('.item'); if (!it) return;
+    e.preventDefault(); e.stopPropagation();
+    const id = it.dataset.id; selIds.has(id) ? selIds.delete(id) : selIds.add(id);
+    it.classList.toggle('sel', selIds.has(id)); selUi(); return;
+  }
   const m = e.target.closest('[data-more]');
   if (m) { e.preventDefault(); return videoSheet(m.dataset.more); }
   const pl = e.target.closest('[data-play]');
@@ -1766,6 +1773,96 @@ $('#q').oninput = render;
 $('#hideWatched').onchange = e => { S.hideWatched = e.target.checked; save(); render(); };
 $('#sort').onchange = e => { S.sort = e.target.value; save(); render(); };
 $('#src').onchange = e => { S.src = e.target.value; save(); render(); };
+
+// ---------- 多選：全選、批次刪除／移到分類／標為看過（每一區的清單都能用） ----------
+let selMode = false; const selIds = new Set();
+function selUi(list) {
+  const cur = list || visible();
+  for (const id of [...selIds]) if (!cur.some(v => v.id === id)) selIds.delete(id);
+  $('#list').classList.toggle('selmode', selMode);
+  document.querySelectorAll('#list .item').forEach(it => it.classList.toggle('sel', selIds.has(it.dataset.id)));
+  $('#selBar').hidden = !selMode; $('#fab').hidden = selMode;
+  $('#btnSel').textContent = selMode ? '取消多選' : '多選';
+  const n = selIds.size;
+  $('#selN').textContent = `已選 ${n} 項`;
+  $('#selAll').textContent = n && n === cur.length ? '全不選' : '全選';
+  ['#selDel', '#selMove', '#selSeen'].forEach(k => $(k).disabled = !n);
+  $('#selDel').textContent = n ? `刪除 ${n} 項` : '刪除';
+  $('#selSeen').textContent = n && [...selIds].every(id => S.vids.find(v => v.id === id)?.seen) ? '標為沒看' : '標為看過';
+}
+const selVids = () => S.vids.filter(v => selIds.has(v.id));
+function selExit() { selMode = false; selIds.clear(); selUi(); }
+$('#btnSel').onclick = () => { selMode = !selMode; selIds.clear(); selUi(); };
+$('#selExit').onclick = selExit;
+$('#selAll').onclick = () => { const l = visible(); if (selIds.size === l.length) selIds.clear(); else l.forEach(v => selIds.add(v.id)); selUi(l); };
+$('#selSeen').onclick = () => { const vs = selVids(), to = !vs.every(v => v.seen); snap(); vs.forEach(v => v.seen = to); save(); selExit(); render(); toast(`${vs.length} 項已標為${to ? '看過' : '沒看'}`, true); };
+$('#selMove').onclick = () => {
+  const vs = selVids(); if (!vs.length) return;
+  const srcs = [...new Set(vs.map(srcOfVid))];
+  openSheet(`<h2>把 ${vs.length} 項移到分類</h2><div id="pickWrap">${catPick('__', true, srcs.length === 1 ? srcs[0] : null)}</div>`);
+  $('#sheet').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.newcat) return newCatInline(c => batchMove(vs, c.id));
+    if ('pick' in b.dataset) batchMove(vs, b.dataset.pick || null);
+  };
+};
+async function batchMove(vs, catId) {
+  closeSheet(); selExit();
+  const loc = vs.filter(v => v.kind === 'f'), drv = vs.filter(v => v.kind === 'g'), yt = vs.filter(v => v.kind !== 'f' && v.kind !== 'g');
+  if (yt.length) {
+    snap(); let q = 0;
+    for (const v of yt) {
+      v.cat = catId; if (v.sub) { v.ch = v.sub; delete v.sub; }
+      const to = ytCanEdit(v) && plOfCat(catId);
+      if (to && to !== v.yt) { (S.ytOps ||= []).push({ vid: v.id, to, from: v.yt && v.yt !== 'LL' ? v.yt : '', ypi: v.ypi || '' }); q++; }
+    }
+    if (q) ytOpsLater(); save(); render();
+  }
+  if (loc.length || drv.length) toast(`搬移中…（${loc.length + drv.length} 個檔案）`);
+  for (const v of loc) await moveLocalTo(v, catId);
+  for (const v of drv) await moveDriveTo(v, catId);
+  render(); toast(`已把 ${vs.length} 項移到「${catName(catId)}」`, !loc.length && !drv.length);
+}
+$('#selDel').onclick = () => {
+  const vs = selVids(); if (!vs.length) return;
+  const loc = vs.filter(v => v.kind === 'f'), drv = vs.filter(v => v.kind === 'g'), oth = vs.filter(v => v.kind !== 'f' && v.kind !== 'g');
+  const inPl = oth.filter(v => ytCanEdit(v) && (S.ytPls || []).some(p => p.id === v.yt && p.id !== 'LL'));
+  openSheet(`<h2>刪除 ${vs.length} 項？</h2>
+    ${loc.length ? `<p>本機 ${loc.length} 個檔案會<b style="color:#b5574d">永久刪除</b>，不會進資源回收筒，也不能復原。</p>` : ''}
+    ${drv.length ? `<p>雲端硬碟 ${drv.length} 個檔案會丟到雲端垃圾桶，30 天內可以到雲端硬碟救回。</p>` : ''}
+    ${oth.length ? `<p>YouTube／B 站 ${oth.length} 部影片會從選單移除，之後同步也不會再加回來。</p>` : ''}
+    ${inPl.length ? `<label class="tog" style="margin:4px 0 12px"><input type="checkbox" id="delPl" checked style="width:20px;height:20px;accent-color:var(--acc)"> 其中 ${inPl.length} 部也從 YouTube 播放清單移除</label>` : ''}
+    <div class="row"><button class="btn wide" data-close>取消</button><button class="btn pri wide" id="selDelOk" style="background:#b5574d;border-color:#b5574d">刪除 ${vs.length} 項</button></div>`);
+  $('#sheet').onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if ('close' in b.dataset) return closeSheet();
+    if (b.id !== 'selDelOk') return;
+    const alsoPl = !!$('#delPl')?.checked;
+    b.disabled = true; b.textContent = '刪除中…';
+    let fail = 0, authErr = null;
+    if (oth.length) {
+      snap();
+      for (const v of oth) {
+        if (alsoPl && inPl.includes(v)) (S.ytOps ||= []).push({ vid: v.id, from: v.yt, ypi: v.ypi || '' });
+        else if (v.yt || v.sub) (S.ytGone ||= []).includes(v.id) || S.ytGone.push(v.id);
+      }
+      S.vids = S.vids.filter(v => !oth.includes(v)); if (alsoPl && inPl.length) ytOpsLater(); save();
+    }
+    for (const v of loc) {
+      try { const { parent, name } = await localHandle(v); await parent.removeEntry(name); }
+      catch (err) { if (err.name !== 'NotFoundError') { fail++; continue; } }
+      S.vids = S.vids.filter(x => x !== v); thumbMem.delete(tkey(v)); idbDo('thumbs', 'readwrite', st => st.delete(tkey(v))).catch(() => {});
+    }
+    for (const v of drv) {
+      try { await dApi('PATCH', 'files/' + v.fid, { fields: 'id' }, { trashed: true }); }
+      catch (err) { if (err.message === 'auth') { authErr = err; fail += drv.length - drv.indexOf(v); break; } if (err.status !== 404) { fail++; continue; } }
+      S.vids = S.vids.filter(x => x !== v);
+    }
+    save(); closeSheet(); selExit(); render();
+    if (authErr) return driveErr(authErr);
+    toast(fail ? `刪除了 ${vs.length - fail} 項，${fail} 項失敗（可能沒有權限）` : `已刪除 ${vs.length} 項`, !fail && !loc.length && !drv.length);
+  };
+};
 
 // 自建分類 → 在 YouTube 建立同名播放清單（私人），把分類裡的 YouTube 影片加進去，之後換分類就會連動
 function ytPlCandidates() {
