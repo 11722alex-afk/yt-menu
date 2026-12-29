@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.13';
+const VERSION = '1.10.14';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -1056,16 +1056,23 @@ async function ytSync(manual) {
   try {
     await ytRun(true);
     const pls = await ytAll('playlists', { part: 'snippet,contentDetails', mine: 'true' });
+    const oldTitle = new Map((S.ytPls || []).map(p => [p.id, p.title]));
     S.ytPls = pls.map(p => ({ id: p.id, title: p.snippet.title, n: p.contentDetails?.itemCount || 0 }));
     if (S.ytLiked) S.ytPls.push({ id: 'LL', title: '喜歡的影片', n: 0 });
     S.ytMap ||= {}; S.ytOff ||= [];
-    let added = 0, newCats = 0;
+    let added = 0, newCats = 0; const renamed = [];
     for (const p of S.ytPls) {
       if (S.ytOff.includes(p.id)) continue;
       if (!S.ytMap[p.id] || !S.cats.some(c => c.id === S.ytMap[p.id])) {
         const had = S.cats.length; S.ytMap[p.id] = catByName(p.title).id; if (S.cats.length > had) newCats++;
       }
       const cat = S.ytMap[p.id];
+      // 在 YouTube 上改了播放清單名稱 → 分類（和本機／雲端子資料夾）也跟著改名；你在 App 裡另外取過名字的分類不動
+      const was = oldTitle.get(p.id), c = S.cats.find(x => x.id === cat);
+      if (c && p.id !== 'LL' && was && was !== p.title && c.name === was && !S.cats.some(x => x !== c && x.name === p.title)) {
+        c.name = p.title; renamed.push(p.title);
+        catDirsRename(c, was).catch(() => {}); driveCatRename(c, was).catch(() => {});
+      }
       let items;
       try { items = await ytAll('playlistItems', { part: 'snippet', playlistId: p.id }); } catch (e) { if (e.message === 'auth') throw e; continue; }
       for (const it of items) {
@@ -1081,7 +1088,7 @@ async function ytSync(manual) {
     let subN = 0; if (S.ytSubs !== false) try { subN = await ytSubsSync(); } catch (e) { if (e.message === 'auth') throw e; console.warn('訂閱讀取失敗', e); }
     S.ytLast = Date.now(); save(); render(); fetchTitles();
     ytBar(null);
-    if (manual || added || newCats) toast(`YouTube 同步完成：新增 ${added} 部${newCats ? `、${newCats} 個新分類` : ''}${subN ? `、訂閱新片 ${subN} 部` : ''}`);
+    if (manual || added || newCats || renamed.length) toast(`YouTube 同步完成：新增 ${added} 部${newCats ? `、${newCats} 個新分類` : ''}${renamed.length ? `、分類改名為「${renamed.join('、')}」` : ''}${subN ? `、訂閱新片 ${subN} 部` : ''}`);
   } catch (e) {
     if (e.message === 'auth') ytBar('YouTube 登入已過期', '重新登入並同步');
     else ytBar('YouTube 同步失敗：' + e.message, '再試一次');
