@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.12';
+const VERSION = '1.10.13';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -416,7 +416,7 @@ function catsSheet(focusId, scope) {
   $('#mcAll')?.addEventListener('click', e => { e.preventDefault(); catsSheet(null, null); });
   onClose = () => { catScope = null; for (const id of newCatIds) { const c = S.cats.find(x => x.id === id); if (c) { catDirsCreate(c); driveCatCreate(c); } } newCatIds.clear(); };
   $('#mcList').addEventListener('focusin', e => { const r = e.target.closest('.mc'); const c = r && S.cats.find(x => x.id === r.dataset.id); if (c) oldNames[c.id] ??= c.name; });
-  $('#mcList').addEventListener('change', e => { const r = e.target.closest('.mc'); const c = r && S.cats.find(x => x.id === r.dataset.id); if (!c || newCatIds.has(c.id)) return; const o = oldNames[c.id]; delete oldNames[c.id]; if (o && o !== c.name) { catDirsRename(c, o); driveCatRename(c, o); } });
+  $('#mcList').addEventListener('change', e => { const r = e.target.closest('.mc'); const c = r && S.cats.find(x => x.id === r.dataset.id); if (!c || newCatIds.has(c.id)) return; const o = oldNames[c.id]; delete oldNames[c.id]; if (o && o !== c.name) { catDirsRename(c, o); driveCatRename(c, o); ytCatRename(c); } });
   $('#mcList').oninput = e => { const r = e.target.closest('.mc'); const c = S.cats.find(x => x.id === r.dataset.id); if (c) { c.name = e.target.value.trim() || c.name; save(); renderCats(); } };
   $('#sheet').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -1548,6 +1548,18 @@ async function driveSubMake(gd, name) {
 async function driveCatCreate(c) {
   if (!needDrive() || !ytTok(true)) return;
   for (const gd of S.gdirs) if (gd.cat !== c.id) await driveSub(gd, safeName(c.name)).catch(() => {});
+}
+// 分類改名 → 對應的 YouTube 播放清單也改名（保留原本的說明）
+async function ytCatRename(c) {
+  const pl = S.ytClient && ytOn() && plOfCat(c.id); if (!pl) return;
+  if (!tokAll()) { ytBar('要再登入一次，才能把 YouTube 播放清單也改名', '登入並同步'); return; }
+  try {
+    const j = await ytGet('playlists', { part: 'snippet', id: pl });
+    const sn = j.items?.[0]?.snippet || {};
+    await ytReq('PUT', 'playlists', { part: 'snippet' }, { id: pl, snippet: { title: c.name, description: sn.description || '', defaultLanguage: sn.defaultLanguage } });
+    const p = (S.ytPls || []).find(x => x.id === pl); if (p) p.title = c.name;
+    save(); toast(`YouTube 播放清單也改名為「${c.name}」`);
+  } catch (e) { toast(e.message === 'auth' ? 'Google 登入過期，YouTube 播放清單沒改名' : 'YouTube 播放清單改名失敗：' + e.message); }
 }
 async function driveCatRename(c, oldName) {
   if (!needDrive() || !ytTok(true)) return;
