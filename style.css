@@ -191,3 +191,15 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .hgrid .hhead{flex-wrap:wrap}
 .hgrid .hhead span{order:9;flex-basis:100%;margin:2px 0 0}
 .top h1 small{font-size:12px;font-weight:400;opacity:.8;margin-left:8px;letter-spacing:0}
+
+/* 影片操作鍵：並排滿版，刪除放最左且醒目 */
+.menu.acts{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 0}
+.menu.acts button{flex:1 1 0;min-width:90px;min-height:56px;justify-content:center;flex-direction:column;gap:0;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:12px;font-size:15px;line-height:1.25;padding:6px 8px}
+.menu.acts button small{font-size:11px;color:var(--sub)}
+.menu.acts button:active{filter:brightness(.94)}
+.menu.acts .dang{flex-grow:1.4;background:#b5574d;border-color:#b5574d;color:#fff;font-weight:700;font-size:16px}
+.menu.acts .dang small{color:rgb(255 255 255/.85);font-weight:400}
+.menu.acts>button[data-ydel]{flex:1 1 100%;flex-direction:row}
+.menu.acts>button[data-ydel]:not(.dang){color:var(--ink)}
+.menu.acts .mc{flex:1 1 100%}
+@media (max-width:899px){.menu.acts{gap:6px}.menu.acts button{min-width:0;font-size:14px;padding:6px 3px}.menu.acts .dang{flex-grow:1.15;font-size:15px}}

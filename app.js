@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.8';
+const VERSION = '1.10.9';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -345,12 +345,12 @@ function videoSheet(id) {
   if (v.kind === 'g') return driveSheet(v);
   openSheet(`<div class="vhead"><div class="th"><img alt="" src="${esc(thumb(v.id))}"></div><div><div class="t">${esc(v.title || v.id)}</div><div class="s" style="color:var(--sub);font-size:13px">${esc(v.author)}</div></div></div>
     <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true, srcOfVid(v))}</div>
-    <h3>其他</h3><div class="menu">
-      <button data-act="seen">${v.seen ? '標記為還沒看' : '標記為看過'}</button>
+    <div class="menu acts">
+      <button data-act="del" class="dang">刪除</button>
+      <button data-act="seen">${v.seen ? '標為沒看' : '標為看過'}</button>
       <button data-act="rename">修改標題</button>
       <button data-act="copy">複製連結</button>
-      <button data-act="browser">用瀏覽器開啟</button>
-      <button data-act="del" class="dang">刪除這部影片</button>
+      <button data-act="browser">開網頁</button>
     </div>`);
   $('#sheet').onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -777,11 +777,11 @@ async function playLocal(id) {
 function localSheet(v) {
   openSheet(`<div class="vhead"><div class="th"><img alt="" src="${esc(localThumb(v))}"></div><div><div class="t">${esc(v.title)}</div><div class="s" style="color:var(--sub);font-size:13px;overflow-wrap:anywhere">${esc(dirName(v.dir) + '/' + v.path)} · ${esc(fmtSize(v.size))}</div></div></div>
     <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true, srcOfVid(v))}</div>
-    <h3>其他</h3><div class="menu">
+    <div class="menu acts">
+      <button data-act="del" class="dang">刪除檔案</button>
+      <button data-act="seen">${v.seen ? '標為沒看' : '標為看過'}</button>
       <button data-act="play">播放</button>
-      <button data-act="seen">${v.seen ? '標記為還沒看' : '標記為看過'}</button>
-      <button data-act="hide">只從清單移除（保留檔案）</button>
-      <button data-act="del" class="dang">刪除影片和原始檔案</button>
+      <button data-act="hide">移出清單<small>保留檔案</small></button>
     </div>`);
   $('#sheet').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -1538,11 +1538,11 @@ async function moveDriveTo(v, catId) {
 function driveSheet(v) {
   openSheet(`<div class="vhead"><div class="th"><img alt="" src="${esc(v.pic || PH)}"></div><div><div class="t">${esc(v.title)}</div><div class="s" style="color:var(--sub);font-size:13px;overflow-wrap:anywhere">雲端：${esc(((S.gdirs || []).find(g => g.id === v.gdir)?.name || '') + '/' + v.path)} · ${esc(fmtSize(v.size))}</div></div></div>
     <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true, srcOfVid(v))}</div>
-    <h3>其他</h3><div class="menu">
-      <button data-act="seen">${v.seen ? '標記為還沒看' : '標記為看過'}</button>
+    <div class="menu acts">
+      <button data-act="trash" class="dang">刪除<small>丟到雲端垃圾桶</small></button>
+      <button data-act="seen">${v.seen ? '標為沒看' : '標為看過'}</button>
       <button data-act="rename">修改標題</button>
-      <button data-act="hide">只從清單移除（保留雲端檔案）</button>
-      <button data-act="trash" class="dang">移到雲端硬碟垃圾桶</button>
+      <button data-act="hide">移出清單<small>保留雲端檔案</small></button>
     </div>`);
   $('#sheet').onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
