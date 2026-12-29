@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.11';
+const VERSION = '1.10.12';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -1577,7 +1577,7 @@ async function moveDriveTo(v, catId) {
   } catch (e) { v.cat = prev; save(); render(); driveErr(e); }
 }
 function driveSheet(v) {
-  openSheet(`<div class="vhead"><div class="th"><img alt="" src="${esc(v.pic || PH)}"></div><div><div class="t">${esc(v.title)}</div><div class="s" style="color:var(--sub);font-size:13px;overflow-wrap:anywhere">雲端：${esc(((S.gdirs || []).find(g => g.id === v.gdir)?.name || '') + '/' + v.path)} · ${esc(fmtSize(v.size))}</div></div></div>
+  openSheet(`<div class="vhead"><div class="th"><img alt="" data-fid="${esc(v.fid || '')}" src="${esc(v.pic || gThumb(v.fid))}"></div><div><div class="t">${esc(v.title)}</div><div class="s" style="color:var(--sub);font-size:13px;overflow-wrap:anywhere">雲端：${esc(((S.gdirs || []).find(g => g.id === v.gdir)?.name || '') + '/' + v.path)} · ${esc(fmtSize(v.size))}</div></div></div>
     <h3>移到分類</h3><div id="pickWrap">${catPick(v.cat, true, srcOfVid(v))}</div>
     <div class="menu acts">
       <button data-act="trash" class="dang">刪除<small>丟到雲端垃圾桶</small></button>
@@ -1620,14 +1620,33 @@ function driveHtml(v) {
   const sub = [v.dur ? fmtDur(v.dur) : '', fmtSize(v.size), folder, S.cur === 'all' && catName(v.cat) !== folder ? catName(v.cat) : ''].filter(Boolean).map(esc).join(' · ');
   return `<div class="item${v.seen ? ' seen' : ''}" data-id="${esc(v.id)}">
   <a href="${v.img ? '#' : esc(openUrl(v))}" ${v.img ? `data-play="${esc(v.id)}"` : `data-open="${esc(v.id)}" target="_blank"`} rel="noopener">
-    <div class="th"><img loading="lazy" alt="" src="${esc(v.pic || PH)}"><span class="tag">${v.img ? '雲端圖片' : '雲端'}</span></div>
+    <div class="th"><img loading="lazy" alt="" data-fid="${esc(v.fid || '')}" src="${esc(v.pic || gThumb(v.fid))}"><span class="tag">${v.img ? '雲端圖片' : '雲端'}</span></div>
     <div class="meta"><div class="t">${esc(v.title)}</div><div class="s">${v.seen ? '<span class="seenbadge">看過</span> · ' : ''}${sub}</div></div>
   </a>
   <button class="more" data-more="${esc(v.id)}" aria-label="更多"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/></svg></button>
 </div>`;
 }
 // 縮圖載入失敗（雲端縮圖連結會過期）→ 換成預設圖
-addEventListener('error', e => { const t = e.target; if (t.tagName === 'IMG' && !t.dataset.fb) { t.dataset.fb = '1'; t.src = PH; } }, true);
+// 雲端縮圖：Drive 給的縮圖連結幾小時就過期，失敗時依序改用 drive.google.com/thumbnail（用瀏覽器的 Google 登入）、重新向 API 要新連結，最後才用預設圖
+const gThumb = fid => fid ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(fid)}&sz=w320` : PH;
+const gFresh = new Map();
+function gRefresh(fid) {
+  if (!gFresh.has(fid)) gFresh.set(fid, (ytTok(true) ? dApi('GET', 'files/' + fid, { fields: 'thumbnailLink' }) : Promise.reject())
+    .then(j => { const u = j.thumbnailLink ? j.thumbnailLink.replace(/=s\d+$/, '=s320') : ''; const v = S.vids.find(x => x.fid === fid); if (v && u) { v.pic = u; saveSoon(); } return u; })
+    .catch(() => ''));
+  return gFresh.get(fid);
+}
+let saveSoonT = 0; function saveSoon() { clearTimeout(saveSoonT); saveSoonT = setTimeout(() => save(), 1500); }
+addEventListener('error', e => {
+  const t = e.target; if (t.tagName !== 'IMG' || t.dataset.fb) return;
+  const fid = t.dataset.fid;
+  if (fid) {
+    const st = +(t.dataset.st || 0); t.dataset.st = st + 1;
+    if (st === 0 && !t.src.startsWith('https://drive.google.com/thumbnail')) { t.src = gThumb(fid); return; }
+    if (st <= 1) { gRefresh(fid).then(u => { if (u && u !== t.src) t.src = u; else { t.dataset.fb = '1'; t.src = PH; } }); return; }
+  }
+  t.dataset.fb = '1'; t.src = PH;
+}, true);
 
 // ---------- 首頁：依來源分區的分類格子 ----------
 const SOURCES = [ // 依重要性排序（電腦版由左至右、手機版由上到下）
@@ -1640,7 +1659,8 @@ const SOURCES = [ // 依重要性排序（電腦版由左至右、手機版由�
 const srcName = k => SOURCES.find(s => s.k === k)?.name || '全部來源';
 function thumbOf(v) {
   if (v.kind === 'f') return localThumb(v);
-  if (v.kind === 'g' || v.kind === 'b') return v.pic || PH;
+  if (v.kind === 'g') return v.pic || gThumb(v.fid);
+  if (v.kind === 'b') return v.pic || PH;
   return `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`;
 }
 const fmtTime = t => t ? new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
