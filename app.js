@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.10';
+const VERSION = '1.10.11';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -819,12 +819,16 @@ function confirmDelete(v) {
 
 function dirsSheet() { foldersSheet(); }
 // 資料夾總管：本機與雲端硬碟資料夾放在同一頁
+const $$ = q => [...document.querySelectorAll(q)];
+const fSel = new Set(); // 管理資料夾的多選（'dir:id' / 'gd:id'）
 function foldersSheet(openSub) {
   const gd = S.gdirs || [];
+  for (const k of [...fSel]) if (!(k.startsWith('dir:') ? dirs.some(d => 'dir:' + d.id === k) : gd.some(g => 'gd:' + g.id === k))) fSel.delete(k);
   const row = (attr, id, name, items, note, low) => {
     const im = items.filter(v => v.img).length, vd = items.length - im;
     const cnt = [vd ? vd + ' 部影片' : '', im ? im + ' 張圖片' : ''].filter(Boolean).join('・') || '空的';
-    return `<div class="frow" ${attr}="${esc(id)}"><div><b>${esc(name)}</b><small>${cnt}${note}</small></div>
+    const key = (attr === 'data-dir' ? 'dir:' : 'gd:') + id;
+    return `<div class="frow${fSel.has(key) ? ' on' : ''}" ${attr}="${esc(id)}"><label class="fchk"><input type="checkbox" data-fsel="${esc(key)}"${fSel.has(key) ? ' checked' : ''} aria-label="選取"></label><div><b>${esc(name)}</b><small>${cnt}${note}</small></div>
       <button class="btn" data-layer="${low ? 'up' : 'down'}" title="${low ? '移到上層' : '設為連結用，移到下層'}">${low ? '↑ 上層' : '↓ 下層'}</button><button class="btn" data-rescan="1">重新掃描</button><button class="btn dang" data-rm="1">移除</button></div>`;
   };
   // 兩層：有檔案的放上面；空的或你設為「連結用」的收在下面，預設收合，避免誤刪
@@ -847,10 +851,46 @@ function foldersSheet(openSub) {
         <button class="btn wide" id="gAdd" style="margin-top:8px;width:100%">＋ 加入雲端硬碟資料夾</button>
       </section>
     </div>
+    <div class="fselbar" id="fselBar">
+      <button class="btn dang" data-fb="rm">移除</button><button class="btn" data-fb="down">↓ 下層</button><button class="btn" data-fb="up">↑ 上層</button><button class="btn" data-fb="all">全選</button><button class="btn" data-fb="none">取消</button>
+      <span id="fselN"></span>
+    </div>
     <div class="row"><button class="btn pri wide" data-close>完成</button></div>`);
+  const fselUi = () => {
+    const n = fSel.size, bar = $('#fselBar'); if (!bar) return;
+    bar.classList.toggle('on', !!$$('#sheet [data-fsel]').length);
+    bar.querySelectorAll('[data-fb="rm"],[data-fb="down"],[data-fb="up"],[data-fb="none"]').forEach(x => x.disabled = !n);
+    $('#fselN').textContent = n ? `已選 ${n} 個資料夾` : '勾選資料夾左邊的方框，可以一次移除或換層';
+    const rm = bar.querySelector('[data-fb="rm"]'); rm.textContent = !n ? '移除' : rm.dataset.sure ? `確定移除 ${n} 個？` : `移除 ${n} 個`;
+    $$('#sheet .frow').forEach(r => r.classList.toggle('on', !!r.querySelector('[data-fsel]')?.checked));
+  };
+  fselUi();
+  $('#sheet').onchange = e => {
+    const c = e.target.closest('[data-fsel]'); if (!c) return;
+    c.checked ? fSel.add(c.dataset.fsel) : fSel.delete(c.dataset.fsel);
+    delete $('#fselBar [data-fb="rm"]').dataset.sure; fselUi();
+  };
   $('#sheet').onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if ('close' in b.dataset) return closeSheet();
+    if ('close' in b.dataset) { fSel.clear(); return closeSheet(); }
+    if (b.dataset.fb) { // 多選列
+      const pick = () => [...fSel].map(k => k.startsWith('dir:') ? { d: dirs.find(x => 'dir:' + x.id === k) } : { g: gd.find(x => 'gd:' + x.id === k) }).filter(x => x.d || x.g);
+      const subOf = () => [...fSel].some(k => k.startsWith('dir:')) ? 'dir' : 'gd';
+      if (b.dataset.fb === 'all') { $$('#sheet [data-fsel]').forEach(c => { if (c.closest('details:not([open])')) return; c.checked = true; fSel.add(c.dataset.fsel); }); return fselUi(); }
+      if (b.dataset.fb === 'none') { fSel.clear(); $$('#sheet [data-fsel]').forEach(c => c.checked = false); delete $('#fselBar [data-fb="rm"]').dataset.sure; return fselUi(); }
+      if (b.dataset.fb === 'up' || b.dataset.fb === 'down') {
+        const low = b.dataset.fb === 'down';
+        for (const { d, g } of pick()) { (d || g).link = low; if (d) saveDir(d); }
+        save(); const sub = subOf(); fSel.clear(); return foldersSheet(low ? sub : '');
+      }
+      if (b.dataset.fb === 'rm') {
+        if (!b.dataset.sure) { b.dataset.sure = '1'; return fselUi(); }
+        const list = pick(), sub = subOf();
+        for (const { d, g } of list) { if (d) await removeDir(d); else removeDriveDir(g); }
+        fSel.clear(); foldersSheet(sub); toast(`已移除 ${list.length} 個資料夾（檔案都沒動）`); return;
+      }
+      return;
+    }
     if (b.id === 'dAdd') return addDir();
     if (b.id === 'gAdd') return drivePicker();
     if (b.dataset.rm && b.closest('.fsub') && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '確定移除？'; return; }
