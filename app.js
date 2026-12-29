@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.15';
+const VERSION = '1.10.16';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -983,7 +983,7 @@ async function ytReq(method, path, params, body) {
 }
 let ytRunning = false;
 async function ytRun(inSync) {
-  if (ytRunning || !(S.ytOps || []).length) return;
+  if (ytRunning || !(S.ytOps || []).length || quotaLeft()) return;
   if (!tokAll()) { if (!inSync) ytBar('要再登入一次，才能更新 YouTube 播放清單', '登入並更新'); return; }
   ytRunning = true; let ok = 0, fail = 0;
   try {
@@ -1001,7 +1001,7 @@ async function ytRun(inSync) {
         }
         ok++;
       } catch (e) {
-        if (e.message === 'auth') throw e;
+        if (e.message === 'auth' || isQuota(e)) throw e;
         fail++; console.warn('YouTube 更新失敗', op, e);
       }
       S.ytOps.shift(); save();
@@ -1009,7 +1009,8 @@ async function ytRun(inSync) {
     if (fail) toast(`YouTube 播放清單有 ${fail} 項更新失敗`);
     else if (ok && !inSync) toast('YouTube 播放清單已更新');
   } catch (e) {
-    ytBar('要再登入一次，才能更新 YouTube 播放清單', '登入並更新');
+    if (isQuota(e)) { quotaHit(); ytBar(quotaMsg() + `，還有 ${S.ytOps.length} 項播放清單更新會到時再做`); }
+    else ytBar('要再登入一次，才能更新 YouTube 播放清單', '登入並更新');
   } finally { ytRunning = false; }
 }
 
@@ -1028,7 +1029,7 @@ async function ytSubsSync() {
       try {
         const j = await ytGet('playlistItems', { part: 'snippet,contentDetails', playlistId: 'UU' + c.id.slice(2), maxResults: SUB_PER });
         fresh.set(c.id, j.items || []);
-      } catch (e) { if (e.message === 'auth') throw e; } // 沒有上傳影片的頻道會 404，略過
+      } catch (e) { if (e.message === 'auth' || isQuota(e)) throw e; } // 沒有上傳影片的頻道會 404，略過
     }
   };
   await Promise.all(Array.from({ length: 6 }, worker));
@@ -1053,14 +1054,24 @@ async function ytSubsSync() {
   return added;
 }
 
+// YouTube 每天的免費額度（10,000 點）在太平洋時間午夜重置，約台灣時間下午 4 點
+const isQuota = e => /quotaExceeded|dailyLimitExceeded|rateLimitExceeded/.test(e?.message || '');
+function quotaHit() { const d = new Date(); d.setUTCHours(8, 0, 0, 0); if (d <= Date.now()) d.setUTCDate(d.getUTCDate() + 1); S.ytQuotaUntil = +d; save(); }
+const quotaLeft = () => (S.ytQuotaUntil || 0) > Date.now();
+const quotaMsg = () => `今天的 YouTube 免費額度用完了，${new Date(S.ytQuotaUntil).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} 後會自動恢復`;
+const ytErrText = e => e.message === 'auth' ? 'Google 登入過期，請重新登入後再試' : isQuota(e) ? (quotaHit(), quotaMsg()) : e.message;
 let ytBusy = false;
 async function ytSync(manual) {
-  if (ytBusy) return; ytBusy = true;
+  if (ytBusy) return;
+  if (quotaLeft()) { ytBar(quotaMsg()); if (manual) toast(quotaMsg()); return; }
+  ytBusy = true;
   ytBar('正在同步 YouTube 播放清單…');
   try {
     await ytRun(true);
     const pls = await ytAll('playlists', { part: 'snippet,contentDetails', mine: 'true' });
     const oldTitle = new Map((S.ytPls || []).map(p => [p.id, p.title]));
+    const oldN = new Map((S.ytPls || []).map(p => [p.id, p.n]));
+    const full = manual || Date.now() - (S.ytFullAt || 0) > 24 * 3600e3;
     S.ytPls = pls.map(p => ({ id: p.id, title: p.snippet.title, n: p.contentDetails?.itemCount || 0 }));
     if (S.ytLiked) S.ytPls.push({ id: 'LL', title: '喜歡的影片', n: 0 });
     S.ytMap ||= {}; S.ytOff ||= [];
@@ -1078,6 +1089,7 @@ async function ytSync(manual) {
         catDirsRename(c, was).catch(() => {}); driveCatRename(c, was).catch(() => {});
       }
       let items;
+      if (!full && p.id !== 'LL' && oldN.get(p.id) === p.n) continue; // 數量沒變，跳過（省額度）
       try { items = await ytAll('playlistItems', { part: 'snippet', playlistId: p.id }); } catch (e) { if (e.message === 'auth') throw e; continue; }
       for (const it of items) {
         const sn = it.snippet || {}; const id = sn.resourceId?.videoId;
@@ -1089,12 +1101,15 @@ async function ytSync(manual) {
         added++;
       }
     }
-    let subN = 0; if (S.ytSubs !== false) try { subN = await ytSubsSync(); } catch (e) { if (e.message === 'auth') throw e; console.warn('訂閱讀取失敗', e); }
+    // 訂閱頻道每個都要查一次，最耗額度：手動同步或距離上次超過 3 小時才更新
+    let subN = 0; if (S.ytSubs !== false && (manual || Date.now() - (S.subsAt || 0) > 3 * 3600e3)) try { subN = await ytSubsSync(); S.subsAt = Date.now(); } catch (e) { if (e.message === 'auth' || isQuota(e)) throw e; console.warn('訂閱讀取失敗', e); }
+    if (full) S.ytFullAt = Date.now();
     S.ytLast = Date.now(); save(); render(); fetchTitles();
     ytBar(null);
     if (manual || added || newCats || renamed.length) toast(`YouTube 同步完成：新增 ${added} 部${newCats ? `、${newCats} 個新分類` : ''}${renamed.length ? `、分類改名為「${renamed.join('、')}」` : ''}${subN ? `、訂閱新片 ${subN} 部` : ''}`);
   } catch (e) {
     if (e.message === 'auth') ytBar('YouTube 登入已過期', '重新登入並同步');
+    else if (isQuota(e)) { quotaHit(); ytBar(quotaMsg()); if (manual) toast(quotaMsg()); }
     else ytBar('YouTube 同步失敗：' + e.message, '再試一次');
   } finally { ytBusy = false; }
 }
@@ -1570,7 +1585,7 @@ async function ytCatRename(c) {
     await ytReq('PUT', 'playlists', { part: 'snippet' }, { id: pl, snippet: { title: c.name, description: sn.description || '', defaultLanguage: sn.defaultLanguage } });
     const p = (S.ytPls || []).find(x => x.id === pl); if (p) p.title = c.name;
     save(); toast(`YouTube 播放清單也改名為「${c.name}」`);
-  } catch (e) { toast(e.message === 'auth' ? 'Google 登入過期，YouTube 播放清單沒改名' : 'YouTube 播放清單改名失敗：' + e.message); }
+  } catch (e) { toast(e.message === 'auth' ? 'Google 登入過期，YouTube 播放清單沒改名' : 'YouTube 播放清單改名失敗：' + (isQuota(e) ? ytErrText(e) : e.message)); }
 }
 async function driveCatRename(c, oldName) {
   if (!needDrive() || !ytTok(true)) return;
@@ -1974,7 +1989,7 @@ $('#btnYtPl').onclick = () => {
       ytRun(false);
     } catch (err) {
       b.disabled = false; b.textContent = '建立';
-      toast(err.message === 'auth' ? 'Google 登入過期，請重新登入後再試' : '建立失敗：' + err.message);
+      toast(isQuota(err) || err.message === 'auth' ? ytErrText(err) : '建立失敗：' + err.message);
     }
   };
 };
@@ -1984,7 +1999,7 @@ $('#btnUnsub').onclick = () => {
   const cid = String(S.cur).slice(3), c = (S.subs || []).find(x => x.id === cid); if (!c) return;
   const kept = S.vids.filter(v => v.sub === cid).length;
   openSheet(`<h2>退訂「${esc(c.title)}」？</h2><p>會在 YouTube 上取消訂閱這個頻道，它的 ${kept} 部新片會從選單移除（已經移到分類收藏的不受影響）。之後要再看，需要到 YouTube 重新訂閱。</p>
-    <div class="row"><button class="btn wide" data-close>取消</button><button class="btn pri wide" id="unsubOk" style="background:#c62828;border-color:#c62828">確定退訂</button></div>`);
+    <div class="row"><button class="btn wide" data-close>取消</button><button class="btn pri wide" id="unsubOk" style="background:#b5574d;border-color:#b5574d">確定退訂</button></div>`);
   $('#sheet').onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
     if ('close' in b.dataset) return closeSheet();
@@ -1999,7 +2014,7 @@ $('#btnUnsub').onclick = () => {
       save(); closeSheet(); history.back(); goHome(); toast(`已退訂「${c.title}」`);
     } catch (err) {
       b.disabled = false; b.textContent = '確定退訂';
-      toast(err.message === 'auth' ? 'Google 登入過期，請重新登入後再試' : '退訂失敗：' + err.message);
+      toast(isQuota(err) || err.message === 'auth' ? ytErrText(err) : '退訂失敗：' + err.message);
     }
   };
 };
