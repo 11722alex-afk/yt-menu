@@ -231,3 +231,7 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .fselbar #fselN{flex:1 1 100%;order:-1;font-size:13px;color:var(--sub)}
 @media (max-width:899px){.frow{grid-template-columns:auto minmax(0,1fr) auto}.frow>.btn{grid-row:2}.frow>.btn[data-layer]{grid-column:1/3;justify-self:end}.fselbar .btn{font-size:13px;padding:0 2px}}
 .fselbar .btn:disabled{opacity:.45}
+
+.totop{position:fixed;left:20px;bottom:calc(20px + env(safe-area-inset-bottom));width:52px;height:52px;border-radius:16px;border:1px solid var(--line);background:var(--bg);color:var(--ink);display:grid;place-items:center;box-shadow:0 6px 18px rgb(0 0 0/.18);z-index:6}
+.totop[hidden]{display:none}
+body:has(#selBar:not([hidden])) .totop{bottom:calc(96px + env(safe-area-inset-bottom))}

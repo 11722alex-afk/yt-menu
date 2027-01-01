@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.16';
+const VERSION = '1.10.17';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -186,9 +186,11 @@ function visible() {
     if (q && !((v.title || '') + ' ' + (v.author || '') + ' ' + (v.path || v.id)).toLowerCase().includes(q)) return false;
     return true;
   });
-  if (S.sort === 'new') list.sort((a, b) => b.added - a.added);
-  else if (S.sort === 'old') list.sort((a, b) => a.added - b.added);
-  else list.sort((a, b) => (a.title || '~').localeCompare(b.title || '~', 'zh-Hant'));
+  const so = curSort(), nm = (a, b) => (a.title || '~').localeCompare(b.title || '~', 'zh-Hant', { numeric: true });
+  if (so === 'new') list.sort((a, b) => tOf(b) - tOf(a));
+  else if (so === 'old') list.sort((a, b) => tOf(a) - tOf(b));
+  else if (so === 'titled') list.sort((a, b) => nm(b, a));
+  else list.sort(nm);
   return list;
 }
 function watchUrl(v) {
@@ -225,6 +227,10 @@ function itemHtml(v) {
   <button class="more" data-more="${esc(v.id)}" aria-label="更多"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/></svg></button>
 </div>`;
 }
+// 排序：每一頁（來源＋分類）各自記住；時間＝本機／雲端檔案的修改時間，YouTube／B 站是加入時間
+const tOf = v => v.mtime || v.mt || v.added || 0;
+const sortKey = () => $('#q').value.trim() ? 'search' : (S.src || 'all') + '|' + S.cur;
+const curSort = () => (S.sorts || {})[sortKey()] || S.sort || 'new';
 function render() {
   const q = $('#q').value.trim();
   const home = S.home !== false && !q;
@@ -243,7 +249,7 @@ function render() {
   const nImg = list.filter(v => v.img).length;
   $('#count').textContent = nImg ? `${list.length - nImg} 部影片・${nImg} 張圖片` : `${list.length} 部影片`;
   $('#hideWatched').checked = S.hideWatched;
-  $('#sort').value = S.sort;
+  $('#sort').value = curSort();
   $('#src').value = S.src;
   const e = $('#empty');
   if (!S.vids.length) {
@@ -1526,7 +1532,7 @@ async function driveScan(gd, report) {
           v = { id, kind: 'g', fid: f.id, gdir: gd.id, title: f.name.replace(/\.[^.]+$/, ''), cat, added: now - added, seen: false, ...(isImg ? { img: true } : {}) };
           S.vids.push(v); added++;
         }
-        Object.assign(v, { path, parent: (f.parents || [])[0], size: +f.size || 0, pic: f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, '=s320') : '', dur: (+f.videoMediaMetadata?.durationMillis || 0) / 1000 });
+        Object.assign(v, { path, parent: (f.parents || [])[0], size: +f.size || 0, pic: f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, '=s320') : '', dur: (+f.videoMediaMetadata?.durationMillis || 0) / 1000, mt: Date.parse(f.modifiedTime) || 0 });
       }
     }
   } catch (e) {
@@ -1869,7 +1875,7 @@ $('#btnAddDir').onclick = () => FS ? addDir() : drivePicker();
 $('#btnSearch').onclick = () => { const s = $('#searchBar'); s.hidden = !s.hidden; if (!s.hidden) $('#q').focus(); else { $('#q').value = ''; render(); } };
 $('#q').oninput = render;
 $('#hideWatched').onchange = e => { S.hideWatched = e.target.checked; save(); render(); };
-$('#sort').onchange = e => { S.sort = e.target.value; save(); render(); };
+$('#sort').onchange = e => { (S.sorts ||= {})[sortKey()] = e.target.value; S.sort = e.target.value; save(); render(); };
 $('#src').onchange = e => { S.src = e.target.value; save(); render(); };
 
 // ---------- 多選：全選、批次刪除／移到分類／標為看過（每一區的清單都能用） ----------
@@ -2038,3 +2044,9 @@ initLocal();
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__ytmOk = true;
+
+// 回到頁首（放左下角，方便左手）
+{ const b = document.createElement('button'); b.id = 'toTop'; b.className = 'totop'; b.hidden = true; b.setAttribute('aria-label', '回到頁首');
+  b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 14l6-6 6 6"/><path d="M5 4h14"/></svg>';
+  b.onclick = () => scrollTo({ top: 0, behavior: 'smooth' }); document.body.appendChild(b);
+  const upd = () => { b.hidden = scrollY < 400; }; addEventListener('scroll', upd, { passive: true }); }
