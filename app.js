@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.17';
+const VERSION = '1.10.18';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -334,17 +334,18 @@ function addSheet(prefill) {
   $('#sheet').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     if (('close' in b.dataset)) return closeSheet();
-    if (b.dataset.newcat) return newCatInline(c => { sel = c.id; if (shared) commit(sel); else $('#pickWrap').innerHTML = catPick(sel, true, addSrc()); });
+    if (b.dataset.newcat) return newCatInline(c => { sel = c.id; if (shared) commit(sel); else $('#pickWrap').innerHTML = catPick(sel, true, addSrc()); }, addSrc());
     if ('pick' in b.dataset) { sel = b.dataset.pick || null; if (shared) return commit(sel); $('#pickWrap').innerHTML = catPick(sel, true, addSrc()); return; }
     if (b.id === 'doAdd') commit(sel);
   };
 }
 // 在面板內新增分類
-function newCatInline(done) {
+const wantsDirs = src => !src || src === 'local' || src === 'drive';
+function newCatInline(done, src) {
   const w = $('#pickWrap');
   w.innerHTML = `<div class="mc"><input type="text" id="ncName" placeholder="新分類名稱" maxlength="30" enterkeyhint="done"><button class="btn pri" id="ncOk">建立</button></div>`;
   const inp = $('#ncName'); inp.focus();
-  const ok = () => { const n = inp.value.trim(); if (!n) return; const isNew = !S.cats.some(x => x.name === n); const c = catByName(n); save(); render(); if (isNew) { catDirsCreate(c); driveCatCreate(c); } done(c); };
+  const ok = () => { const n = inp.value.trim(); if (!n) return; const isNew = !S.cats.some(x => x.name === n); const c = catByName(n); if (isNew && src) c.src = src; save(); render(); if (isNew && wantsDirs(src)) { catDirsCreate(c); driveCatCreate(c); } done(c); };
   $('#ncOk').onclick = e => { e.stopPropagation(); ok(); };
   inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
 }
@@ -365,12 +366,12 @@ function videoSheet(id) {
     </div>`);
   $('#sheet').onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.newcat) return newCatInline(c => ytMoveTo(v, c.id));
+    if (b.dataset.newcat) return newCatInline(c => ytMoveTo(v, c.id), srcOfVid(v));
     if ('pick' in b.dataset) return ytMoveTo(v, b.dataset.pick || null);
     if (b.dataset.ydel) { // 刪除確認：只從選單移除，或也從 YouTube 播放清單移除
       snap(); S.vids = S.vids.filter(x => x !== v);
       if (b.dataset.ydel === 'yt') { (S.ytOps ||= []).push({ vid: v.id, from: v.yt, ypi: v.ypi || '' }); ytOpsLater(); }
-      else if (v.yt) { (S.ytGone ||= []).includes(v.id) || S.ytGone.push(v.id); }
+      (S.ytGone ||= []).includes(v.id) || S.ytGone.push(v.id);
       save(); closeSheet(); render(); toast(b.dataset.ydel === 'yt' ? '已刪除，也會從 YouTube 播放清單移除' : '已從選單移除', true); return;
     }
     const a = b.dataset.act;
@@ -386,7 +387,7 @@ function videoSheet(id) {
     if (a === 'browser') { closeSheet(); if (isAndroid) location.href = watchUrl(v); else open(watchUrl(v), '_blank', 'noopener'); }
     if (a === 'del') {
       const pl = ytCanEdit(v) && (S.ytPls || []).find(p => p.id === v.yt);
-      if (!pl && !v.yt) { snap(); S.vids = S.vids.filter(x => x !== v); if (v.sub) (S.ytGone ||= []).push(v.id); save(); closeSheet(); render(); toast('已刪除', true); return; }
+      if (!pl && !v.yt) { snap(); S.vids = S.vids.filter(x => x !== v); if (v.kind !== 'b') (S.ytGone ||= []).includes(v.id) || S.ytGone.push(v.id); save(); closeSheet(); render(); toast('已刪除', true); return; }
       b.closest('.menu').innerHTML = `${pl ? `<button data-ydel="yt" class="dang">刪除，也從 YouTube 播放清單「${esc(pl.title)}」移除</button>` : ''}
         <button data-ydel="menu"${pl ? '' : ' class="dang"'}>只從選單移除（YouTube 上不動，之後同步也不會再加回來）</button>`;
       return;
@@ -403,9 +404,17 @@ function srcCatIds(k) {
   const ids = new Set(base.filter(src.test).map(v => v.cat));
   const used = new Set(base.map(v => v.cat));
   const roots = new Set([...dirs.map(d => d.cat), ...(S.gdirs || []).map(g => g.cat)]);
-  const emptyIn = dirs.length ? 'local' : (S.gdirs || []).length ? 'drive' : '';
-  if (k === emptyIn) S.cats.forEach(c => { if (!used.has(c.id) && !roots.has(c.id)) ids.add(c.id); });
+  S.cats.forEach(c => { if (!used.has(c.id) && !roots.has(c.id) && emptyHome(c) === k) ids.add(c.id); });
   return ids;
+}
+function emptyHome(c) {
+  const emptyIn = dirs.length ? 'local' : (S.gdirs || []).length ? 'drive' : '';
+  const src = c.src === 'sub' ? 'yt' : c.src;
+  if (src === 'yt' || src === 'bili') return src;
+  if (Object.values(S.ytMap || {}).includes(c.id)) return 'yt';
+  if (src === 'local' && dirs.length) return 'local';
+  if (src === 'drive' && (S.gdirs || []).length) return 'drive';
+  return emptyIn;
 }
 let catScope = null; // 只管理某一區的分類（null = 全部）
 const SRC_NAME = { local: '本機資料夾', drive: '雲端硬碟', yt: 'YouTube', bili: 'B 站' };
@@ -424,7 +433,8 @@ function catsSheet(focusId, scope) {
     <div class="row"><button class="btn wide" id="mcNew">＋ 新分類</button><button class="btn pri wide" data-close>完成</button></div>`);
   if (focusId) $(`.mc[data-id="${focusId}"] input`)?.focus();
   $('#mcAll')?.addEventListener('click', e => { e.preventDefault(); catsSheet(null, null); });
-  onClose = () => { catScope = null; for (const id of newCatIds) { const c = S.cats.find(x => x.id === id); if (c) { catDirsCreate(c); driveCatCreate(c); } } newCatIds.clear(); };
+  const scopeNow = catScope;
+  onClose = () => { catScope = null; for (const id of newCatIds) { const c = S.cats.find(x => x.id === id); if (!c) continue; if (scopeNow && !c.src) c.src = scopeNow; if (wantsDirs(scopeNow)) { catDirsCreate(c); driveCatCreate(c); } } newCatIds.clear(); save(); };
   $('#mcList').addEventListener('focusin', e => { const r = e.target.closest('.mc'); const c = r && S.cats.find(x => x.id === r.dataset.id); if (c) oldNames[c.id] ??= c.name; });
   $('#mcList').addEventListener('change', e => { const r = e.target.closest('.mc'); const c = r && S.cats.find(x => x.id === r.dataset.id); if (!c || newCatIds.has(c.id)) return; const o = oldNames[c.id]; delete oldNames[c.id]; if (o && o !== c.name) { catDirsRename(c, o); driveCatRename(c, o); ytCatRename(c); } });
   $('#mcList').oninput = e => { const r = e.target.closest('.mc'); const c = S.cats.find(x => x.id === r.dataset.id); if (c) { c.name = e.target.value.trim() || c.name; save(); renderCats(); } };
@@ -796,7 +806,7 @@ function localSheet(v) {
     </div>`);
   $('#sheet').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.newcat) return newCatInline(c => moveLocalTo(v, c.id));
+    if (b.dataset.newcat) return newCatInline(c => moveLocalTo(v, c.id), 'local');
     if ('pick' in b.dataset) return moveLocalTo(v, b.dataset.pick || null);
     const a = b.dataset.act;
     if (a === 'play') { closeSheet(); playLocal(v.id); }
@@ -1631,7 +1641,7 @@ function driveSheet(v) {
     </div>`);
   $('#sheet').onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.newcat) return newCatInline(c => moveDriveTo(v, c.id));
+    if (b.dataset.newcat) return newCatInline(c => moveDriveTo(v, c.id), 'drive');
     if ('pick' in b.dataset) return moveDriveTo(v, b.dataset.pick || null);
     const a = b.dataset.act;
     if (a === 'seen') { v.seen = !v.seen; save(); closeSheet(); render(); }
@@ -1751,7 +1761,7 @@ function renderHome() {
       continue;
     }
     const by = new Map(); items.forEach(v => { const c = catOf(v); if (!by.has(c)) by.set(c, []); by.get(c).push(v); });
-    if (s.k === emptyIn) empty.forEach(c => by.set(c.id, []));
+    empty.forEach(c => { if (emptyHome(c) === s.k) by.set(c.id, []); });
     const tiles = [tileHtml(s.k, 'all', '全部', items.filter(vis)),
       ...S.cats.filter(c => by.has(c.id)).map(c => tileHtml(s.k, c.id, c.name, by.get(c.id).filter(vis))),
       ...(by.has('none') ? [tileHtml(s.k, 'none', '未分類', by.get('none').filter(vis))] : [])];
@@ -1761,7 +1771,8 @@ function renderHome() {
       <div class="tiles">${tiles.join('')}</div></section>`;
   }
   html = `<div class="hgrid">${html}</div>`;
-  const rest = emptyIn ? [] : empty;
+  const shown = new Set(SOURCES.filter(s => s.k === 'bili' ? base.some(s.test) : s.k !== 'sub').map(s => s.k));
+  const rest = empty.filter(c => !shown.has(emptyHome(c)));
   html += `<section class="hsec"><div class="hhead"><h2>${rest.length ? '其他分類' : '分類'}</h2><span>${rest.length ? '還沒有影片的分類' : ''}</span><button class="btn" data-hact="newcat">＋ 新分類</button><button class="btn" data-hact="cats">管理分類（排序、改名）</button></div>
     ${rest.length ? `<div class="pick">${rest.map(c => `<button class="chip" data-open-cat="${esc(c.id)}" data-src="all">${esc(c.name)}</button>`).join('')}</div>` : ''}</section>`;
   if (!S.vids.length) html = `<div class="empty"><strong>還沒有影片</strong>在 YouTube 或 B 站 App 按「分享」選「影片選單」，或按右上角資料夾圖示加入本機／雲端資料夾，也可以按右下角＋貼上連結。</div>` + html;
@@ -1906,7 +1917,7 @@ $('#selMove').onclick = () => {
   openSheet(`<h2>把 ${vs.length} 項移到分類</h2><div id="pickWrap">${catPick('__', true, srcs.length === 1 ? srcs[0] : null)}</div>`);
   $('#sheet').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.newcat) return newCatInline(c => batchMove(vs, c.id));
+    if (b.dataset.newcat) return newCatInline(c => batchMove(vs, c.id), srcs.length === 1 ? srcs[0] : undefined);
     if ('pick' in b.dataset) batchMove(vs, b.dataset.pick || null);
   };
 };
@@ -1948,7 +1959,7 @@ $('#selDel').onclick = () => {
       snap();
       for (const v of oth) {
         if (alsoPl && inPl.includes(v)) (S.ytOps ||= []).push({ vid: v.id, from: v.yt, ypi: v.ypi || '' });
-        else if (v.yt || v.sub) (S.ytGone ||= []).includes(v.id) || S.ytGone.push(v.id);
+        if (v.kind !== 'b') (S.ytGone ||= []).includes(v.id) || S.ytGone.push(v.id);
       }
       S.vids = S.vids.filter(v => !oth.includes(v)); if (alsoPl && inPl.length) ytOpsLater(); save();
     }
@@ -2048,5 +2059,5 @@ window.__ytmOk = true;
 // 回到頁首（放左下角，方便左手）
 { const b = document.createElement('button'); b.id = 'toTop'; b.className = 'totop'; b.hidden = true; b.setAttribute('aria-label', '回到頁首');
   b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 14l6-6 6 6"/><path d="M5 4h14"/></svg>';
-  b.onclick = () => scrollTo({ top: 0, behavior: 'smooth' }); document.body.appendChild(b);
+  b.onclick = e => { e.stopPropagation(); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; scrollTo(0, 0); }; document.body.appendChild(b);
   const upd = () => { b.hidden = scrollY < 400; }; addEventListener('scroll', upd, { passive: true }); }
