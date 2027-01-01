@@ -1,6 +1,6 @@
 // 影片選單：把 YouTube 影片分類存在手機上，一點就用 YouTube App 播放
 'use strict';
-const VERSION = '1.10.18';
+const VERSION = '1.10.19';
 window.__ytmStage = 'app.js 載入中';
 const KEY = 'ytmenu.v1';
 const $ = s => document.querySelector(s);
@@ -32,7 +32,21 @@ function clean(st) {
   if (st.gdirs) st.gdirs = st.gdirs.filter(g => g && g.id);
   return st;
 }
-function save(quiet) { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('儲存失敗：手機空間不足？'); } if (!quiet && typeof cloudLater === 'function') cloudLater(); }
+let saveFailShown = false, lastSaved = '';
+function save(quiet) {
+  const txt = JSON.stringify(S);
+  try { localStorage.setItem(KEY, txt); lastSaved = txt; saveFailShown = false; }
+  catch (e) { // 存不進去的話，關掉再開就會回到舊的狀態（例如刪掉的檔案又出現），一定要讓人看到
+    if (!saveFailShown) { saveFailShown = true; showErr(`資料存不進瀏覽器（約 ${(txt.length / 1e6).toFixed(1)} MB，可能超過上限），剛才的變更關掉 App 後會不見。請把這個畫面截圖給我。
+${e.name}: ${e.message}`); }
+  }
+  if (!quiet && typeof cloudLater === 'function') cloudLater();
+}
+// 同時開了好幾個視窗／分頁時，一個視窗存的資料要讓其他視窗也換成新的，不然舊視窗一存檔就把刪除蓋回去
+addEventListener('storage', e => {
+  if (e.key !== KEY || !e.newValue || e.newValue === lastSaved) return;
+  try { S = Object.assign(blank(), JSON.parse(e.newValue)); lastSaved = e.newValue; if (typeof render === 'function') render(); } catch (err) {}
+});
 let undoSnap = null;
 function snap() { undoSnap = JSON.stringify(S); }
 function undo() { if (!undoSnap) return; S = Object.assign(blank(), JSON.parse(undoSnap)); undoSnap = null; save(); render(); toast('已復原'); }
